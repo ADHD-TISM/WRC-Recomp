@@ -1,0 +1,22 @@
+# Whitelist: only the project's own source is tracked.
+# Never commit game data: the disc, the game image, generated code (gen*/ embed
+# or translate game code), VU1 code snapshots, builds, logs, screenshots.
+/*
+!/.gitignore
+!/README.md
+!/wrcrecomp/
+
+/wrcrecomp/*
+!/wrcrecomp/NOTES.md
+!/wrcrecomp/VIRUSTOTAL.md
+!/wrcrecomp/build.sh
+!/wrcrecomp/build_trace.sh
+!/wrcrecomp/regen.sh
+!/wrcrecomp/extra_ee.txt
+!/wrcrecomp/runtime/
+!/wrcrecomp/tools/
+!/wrcrecomp/docs/
+!/wrcrecomp/gen_vu/
+/wrcrecomp/gen_vu/*
+!/wrcrecomp/gen_vu/*.pcs
+/wrcrecomp/tools/__pycache__/

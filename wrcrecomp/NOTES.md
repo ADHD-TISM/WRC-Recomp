@@ -1,0 +1,667 @@
+# WRC: World Rally Championship (PS2, SLUS-20419) static recomp — working notes
+
+Layout (all inside `Downloads\Compressed\WRC - World Rally Championship (USA)\`):
+the `.iso`, `disc\` (extracted with `tools/isoextract.py`), `wrcrecomp\` (this
+project), `shots\` (test screenshots). Runtime and tools were copied from the
+Mat Hoffman 2 project (`rea\Mat Hoffman's Pro BMX 2 (USA)\mhrecomp`, itself
+from Dave Mirra 2; skill `ps2-static-recomp`) on 2026-11-29 and adapted.
+Not a git repository yet.
+
+## Build / run
+    sh regen.sh        # EE ELF -> gen/*.c (--extra extra_ee.txt --code 22ce80-22d7c0)
+    sh build.sh        # -> build/wrc.exe
+    build/wrc.exe --turbo --no-window --frames 1500 ../disc
+    python -I tools/recomp_iop.py ../disc/WRC/IRX/EVO_OPT4.IRX evo_opt4 80000 gen_iop
+    OPT="-O1 -DEE_TRACE" sh build_trace.sh   # trace exe in build/objt, writes disc/trace.txt
+Screenshots: `GS_SHOT=<absolute path, forward slashes> GS_SHOT_EVERY=N`, then
+`python -I tools/sheet.py out.png COLS *.ppm`.
+
+## Disc
+14 files. Code: SLUS_204.19. IOP: WRC/IRX/*.IRX plus IOPRP234.IMG (IOP reboot
+image). Data: WRC/DATA/DVD.DAT (2.84 GB, one archive) with DVD.BIN as its
+table (14208 entries, read by EVO_OPT4 through sceCdSearchFile + sceCdRead).
+EVO_OPT4.IRX (Evolution Studios' DVD + audio driver, servers 0x12345 and
+0x12347) runs recompiled at 0x80000; it hashes names with toupper.
+
+## State (2026-11-29)
+Boots past the IOP reboot, loads all modules, reads DVD.DAT, creates its save
+on the host memory card, plays the logos, title and intro video and reaches
+the main menu (background video plays). Checked only headless with
+screenshots (shots/route1.png). Not tried: any menu entry, a rally, audio by
+ear, a window run, pad by hand. VU1 code is interpreted (none recompiled).
+
+Scripted route (turbo, vblanks; PAD_SCRIPT turns controllers off by itself, main.c):
+`PAD_SCRIPT="600:right,606:-,700:x,706:-,1000:x,1006:-,1300:x,1306:-,1600:start,1606:-,1900:x,1906:-"`
+right + X on the empty-card screen creates the save; main menu by ~2300.
+On a card that already has the save the first presses do something else.
+
+Next step: enter World Rally Championship / Single rally and get to a stage;
+watch for missing code (iterate.sh) and VU1 programs to recompile.
+
+## What differs from Mat Hoffman 2 (fixed in this tree)
+- ELF has empty section names, one segment 0x100000-0x22dd80. Text ends at
+  0x20b244; recomp_ee.py / eedis.py now scan 16 KB blocks (64 KB ran into the
+  late block). 0x21cdf8-0x22ce80 is code linked for other addresses (kernel
+  patch at 0x8007xxxx, branches past the segment end): not recompiled.
+  0x22ce80-0x22d7c0 holds the C++ static initialisers (table at 0x22d7c0,
+  called from fn 15a8xx); their 23 entries are in extra_ee.txt.
+- loadfile version (sif.c, fn 255) must read "2340" (fn 199230), not 2430.
+- HOOK 0x15abf0 = the game's fatal error (printf message, then an endless
+  error screen in fn 15ac70); main.c logs "game fatal error ...".
+- iop.c: cdvdman 7 (seek), 10 (sceCdSearchFile), 28 (status 0x0a), disk
+  type 0x14 (DVD); sysclib 6/7 (toupper/tolower), 36 (strtol).
+- sid 0x046d046d is LGDEV.IRX (Logitech wheel, not run): answered by sif.c
+  with zeros (iop_is_lle_sid excludes it). sif.c logs a bind to a missing
+  IOP server once.
+- ipu.c IDEC: the first macroblock has no address increment; one precedes
+  each later macroblock, a start code ends the slice (was: MBAI first ->
+  "idec mb type" error, ECD set, the picture thread waited forever).
+- mc.c: GetDir of a missing directory answers -4 (it listed "." and ".."
+  and later 0 entries); WRC took that as "the save folder exists", opened a
+  file in it (-4) and showed "memory card (PS2) error detected". This
+  game's libmc reads GetInfo results at +0 type, +4 free, +0x90 format
+  (fn 19fd10), same as mc.c.
+- Leftovers from MH2 still in the runtime: pad.c movie names, comments.
+
+## Later: RecompLauncher
+User (2026-11-29): add RecompLauncher support only once the game fully works.
+Copy the Mat Hoffman 2 / Dave Mirra setup then (prepare/run, recomplauncher.json,
+release zip). wrc.exe still needs the extracted disc folder, so a prepare step
+(or loading the ELF from the image) is required.
+
+## Stage (2026-11-30)
+Route (boot presses in "State", then `2500:down,2506:-` and X every 300
+frames from 2600 to 5300; `6200:up` holds the throttle) reaches Single rally >
+Monte Carlo > Peugeot 206 > Gronholm > novice > stage map > setup > pre-race >
+start race. The stage loads (~5200-5510), the car stands at the start line
+(looks right), the stage timer runs (shots/stage.png, 23 s of race by 7500).
+
+Fixed on the way:
+- IOP heap too small for carlo_intro.vag (823 KB loaded whole): iop.c heap is
+  now 0xa0000-0x1effff plus 0x40000-0x7ffff; sif.c servers capped at 16
+  (buffers end 0x40000), EE-side IOP heap moved to 0x1f0000-0x1fffff.
+- vif.c DIRECT: the data follows the DIRECT word at once (WRC: FLUSH + DIRECT
+  in words 0-1, GIF tag from word 2). The old skip to the next qword slipped
+  the stream 8 bytes, VU1 got garbage and program 0x408 looped 50M pairs a run:
+  90 s per frame on the loading screen from frame 5510. Now ~30 ms (turbo).
+- Debug aids added: LOG_VIF_AT=<frame> (VIF + DMA tag log from that frame),
+  vif.c prints the last 8 commands with an unknown one, vu.c logs a program
+  that hits the 50M-pair guard, main.c logs the game's fatal error (fn 15abf0).
+
+Open (next step): once the race starts the track draws as huge stretched
+spikes (red/white banners, black wedges); the car scene before the start is
+fine. Find the VU1 program that draws the track (5 programs seen, all
+interpreted: d0eef893, 419ec3c5, f1ce8b02, eb54098c, bb401221) and compare its
+input/output: suspects are a VU instruction or flag the menus never used, or
+a VIF unpack mode (masks/STMOD) first used in the stage.
+Speed: 1977 of 7440 frames over 17 ms (turbo), VU1 not recompiled yet.
+
+Track geometry, findings 2026-11-30 (shots/cam.png, shots/nt1.png):
+- Already wrong at the start line (frame 5650): car fine, but the hillside
+  shows misplaced white/blue triangles and long black bars. The race camera
+  (from ~5800) then shows stretched red/white barrier geometry.
+- Ruled out: clip flag delay (CLIP_LAT=0 and 1 look like 4; CLIP_LAT env kept
+  for tests), the graphics threads (GS_THREAD=0 same), GS ADC handling
+  (PACKED bit 111 honoured), VIF1 TOP/TOPS/DBF/ITOP (match PCSX2), VU float
+  clamping and DIV/RSQRT by zero (PS2 rules already), bulk vs element unpack.
+- Frame 6500: 49 of 6108 batches have vertices pinned on the screen edges
+  (-0.5 / 512.5 / 448.5) next to points far off screen.
+- LOG_GS_AT=<frame>[:level] added (GS batch log from that frame, GS_THREAD=0).
+- Next: find which of the 5 VU1 programs draws the hillside (log program
+  start pc per XGKICK next to the batch texture), dump its input at one kick
+  and check its ops. PCSX2 is installed (C:\Program Files\PCSX2) as a
+  possible reference if a BIOS is set up there.
+- Program 0x0408 (VU_SKIP_PROG=408 removes them) draws the hillside shards,
+  the black bars and the car windows; 0x03b0 draws ground and car body
+  (LOG_GS_AT logs "vu1: xgkick ... from program ..." per kick).
+- 0x0408's clipper (0xcb8-0x1100) reads sign flags with FSAND exactly 4 pairs
+  after the ops that set them (0xe98/0xea0 -> 0xeb8/0xec0, 0xf38 -> 0xf58,
+  0x1028 -> 0x1048), with flag-setting MULs in between: it expects the
+  hardware's 4-cycle MAC/status delay. Added FLAG_LAT=n (flag pipeline in
+  vu_core.h, also carried by VU_REC_ENTER/LEAVE) and VU_STALL=1 (FMAC stall
+  model in the interpreter: sources not ready wait, pipelines tick per
+  cycle). Neither fixed the race view on its own (shots/fl4.png,
+  shots/st1.png); both are OFF by default until a reference confirms them.
+- The race view (from ~5800) shows barriers converging hard on one point and
+  nearly the same picture at 15/17/20 s: possibly a wrong in-car projection
+  (FOV) or the car stuck at a barrier, not only bad triangles. Changing VU
+  timing shifts game timing, so compare by content, not frame number.
+- Next: a reference picture of the race camera (PCSX2, needs the user's BIOS)
+  would settle what is wrong; otherwise check the projection matrix VU1 gets
+  (qw 730-737) against the start-line camera's.
+
+## Driving (2026-11-30)
+X is the throttle, not Up. The earlier "broken track" race frames were the
+car standing at the start with the camera close to the start-area banners
+(the scripted route held Up). With `6100:x` after the stage route the chase
+camera shows the car driving down the snowy Monte Carlo road (shots/drivex.png,
+3-11 s, scenery looks right). Left: a few frames with big wrong shapes
+(blue lattice ~9 s, white/black slab ~10 s, grey lattice ~11 s), likely
+near-camera clipping in program 0x0408; being compared with FLAG_LAT=4 and
+FLAG_LAT=4 VU_STALL=1 (shots/dx_f4, shots/dx_f4s).
+
+## Speed (2026-11-30)
+- VU1 recompiled: 16 programs in gen_vu (VU_RECORD over the route + drive,
+  `python -I tools/recomp_vu.py gen_vu/vu1_rec.h gen_vu/vu1_*.bin`, build ~50 s).
+  38 JR targets the recorder misses were added to every .pcs (list in the
+  .pcs files; "jumped to XXXX, not generated" in a log = add XXXX).
+  VU_CHECK=1 over route + drive: 4,676,013 runs, 0 mismatches.
+- FLAG_LAT=4 / VU_STALL=1 made the drive worse (white wedges over the road,
+  shots/dx_f4*.png): kept OFF. The 9-11 s lattices/slab in the drive are the
+  same in every mode: probably real scenery, the script never steers.
+- Profiles of the drive (PROF_FROM=6300): EE ~90% idle waiting for frames;
+  the GS stage is the limit. clut_load was 15% of it: the game loads ~10k
+  CSM1 CLUTs a stage frame. Fixed: gsgl_vram_needs_sync() lets clut_load
+  skip gsgl_sync_vram (and its flush) when no dirty target or pending batch
+  touches the CLUT blocks; the pending batch is flushed only just before
+  clut[] changes; a same-as-last fast path and a 64-slot hint table skip the
+  32-entry scan. Screenshots identical before/after (shots/rec2, clut, clut2).
+  Turbo: frames over 25 ms 790 -> 404-511 (turbo varies, pin cores to bench).
+- The "downloads" counter counts calls of target_download_rows, not real
+  read-backs; page rows (85,640) is the real figure.
+- Still costly in the GS stage: the AMD driver (~12%), gsgl_flush,
+  gs_write_span32, gif_transfer.
+- Before 2026-11-30's handoff fix: real time (no window, SPU_VOLUME=5) the stage ran ~35-40 fps (999 of
+  ~1100 stage frames over 17 ms, most 25-30 ms), 1060 audio underruns; menus
+  and loading are fine (88 slow frames).
+- Wrong earlier: "GPU read-backs are not the cause" and "the stages run one
+  after another" (the sampling profile undercounted waits). Stage idle timers
+  (gsthread.c, exit line "gst: after frame N ...", STATS_FROM) showed the GS
+  stage 100% busy, never idle; 46% of its samples were NtWaitForMultipleObjects
+  inside the AMD driver: two synchronous glReadPixels per stage frame.
+- Cause: WRC draws two pictures at FBP 0 every frame, 512 wide (FBW 8, the
+  screen) and 256 wide (FBW 4, drawn last). target_create evicted the other
+  one each time: full read-back to local memory, free, new target, upload.
+- Fixed 2026-11-30 (gs_gl.c "GPU page handoff", GS_HANDOFF=0 turns it off):
+  for the same 32-bit format and a different FBW, the old target's drawn
+  pages are copied page by page on the GPU (a page keeps its layout at any
+  FBW); the new target grows (at most 2x its height) to hold them all. The
+  present builds the display's target by the same handoff when the displayed
+  pages sit in a target of another width. Screenshots identical to
+  GS_HANDOFF=0 (13 boot/menu shots, 8 stage shots, turbo).
+- Result, real time, no window, 2 runs: 1-2 of 6640 frames over 17 ms (was
+  ~1080), 0 over 25 ms, 0 audio underruns (was ~1100); after frame 6150 the
+  EE never waits for frames and the GS stage idles 26%. Not yet checked in a
+  window or by hand.
+- Timers kept (cheap, env-gated): gst exit line (stage idle, EE frame waits),
+  "gs: whole run: read-backs ... flushes" (GS_FRAME_TIMES=1 FT_FROM=N),
+  DL_LOG=<frame> (each read-back with its cause, host->local uploads of that
+  frame), HANDOFF_LOG=1.
+
+## Controller and window (2026-11-30)
+- XInput was already complete in pad.c (buttons, sticks, triggers as L2/R2,
+  rumble, player 2). Only disc\wrc.ini had `gamepad = 0`; it is now 1.
+- A run with PAD_SCRIPT ignores controllers (main.c, logs "controllers ignored").
+- pad.c logs "controller found in XInput slot N" and "... lost". Checked: slot 0 found.
+- Stage route in a WINDOW, real time (headless is clean):
+  - vsync on (Dell at 60 Hz), 3 later runs: all clean. 0-9 frames over 25 ms,
+    0-10 underruns, stage 9.1 s, GS idle 1.7-2.1 s, EE waiting 0 s.
+    The left-over slow frames are 5460-5490 (stage load).
+  - The first vsync run (385 over 25 ms, GS idle 0 s) and a NO_VSYNC run
+    (254 slow frames at 3500-3999) did not repeat. The user was using the PC
+    then (they closed a test window). So: no vsync bug, no code change.
+  - Margin is thin: the GS stage idles only ~20% of the stage. Other load on the
+    PC (GPU or CPU) can push frames late. That is the next speed target.
+  - GS_FRAME_TIMES "GPU ms" includes vsync waits in a window: not GPU work.
+    The 60 ms reading earlier came from a disturbed run, not the timers.
+
+## Track geometry: XGKICK read timing (2026-11-30)
+- Cause of most of the broken stage picture (black bars to the top-left, bad
+  barriers, car windows): XGKICK sent the packet at the kick. WRC's VU1 code
+  kicks early and stores the rest of the packet in the following pairs
+  (0x408: 4th vertex XYZ one pair after the kick at 0x0b10/0x0c70; another
+  program kicks after 3 of 9 qwords and writes one qword every 2 pairs).
+- Fix (vu.c "PATH1 read timing", vu_core.h KICK_TICK): the GIF reads one
+  qword every KICK_DELAY pairs (default 2) into kick_mem and sends the packet
+  once its EOP data is read; a new XGKICK or the program's end reads the rest
+  at once. KICK_DELAY=0 = old behaviour. Works in interpreter and recompiled
+  code; VU_CHECK route: 0 mismatches. Real time: stage still 9.1 s, EE waits 0.
+- Result (shots/kd2.png, kd2b_*.png): road, barriers, crowd, car windows and
+  the gear/speed readout draw right; the drive to 8.2 s looks right.
+- Still wrong, all near the camera: start camera 0.00-2.2 s (banners
+  stretched at the viewer, black frames with a white spike before it), the
+  crash into the rail from 8.7 s (lattices, white slab), white shards on the
+  road, white wedge on the mini-map. Likely program 0x408's clipper (0xcb8-0x1100).
+- FLAG_LAT=4, alone or with VU_STALL=1 (interpreter), is much worse with the
+  kick fix too (kd1f4*, kd2s): keep both off. FLAG_LAT also gives VU_CHECK
+  mismatches (the recompiled code drops flag updates it thinks unread).
+- Log: "jumped to 1640, not generated": add 1640 to the .pcs files.
+
+## Clipping fixed: WAITP/WAITQ stalls + 4-cycle flag delay (2026-11-30)
+- Supersedes the "Still wrong" and "FLAG_LAT ... keep both off" lines above.
+- Root cause: VU1 program 0x40 builds the clipper's inverse screen scale
+  (qword 991 = 1/vf1.x, 1/vf1.y) with `div q,1/x; waitq; addq.x | div q,1/y;
+  waitp; addq.y`. On hardware the WAITP stall (ERCPR, 12 cycles) lets the
+  second DIV land; here WAITP did not move Q on, so 991.y = 1/vf1.x
+  (+1/4104 instead of -1/3592). The clipper's y was flipped and scaled wrong:
+  +y/-y planes swapped, intersections with t outside 0..1, vertices with w <= 0,
+  overflowed FTOI (x 0/ffff, z 7fffffff) = the wedges, lattices, slabs.
+- Fix 1 (vu_core.h vu_stall_cycles): WAITQ/WAITP advance Q, P, MAC/status and
+  clip flags and the GIF reader by the cycles they stall.
+- Fix 2: g_flag_lat = 4 by default (FLAG_LAT=0 = old). Culling and clip
+  decisions in 0x3b0/0x408 read FSAND exactly 4 pairs after the ops; without
+  the delay back faces were drawn (white road shards). With the delay on,
+  every flag update is kept in recompiled code (VU_PAIR: FL || g_flag_lat).
+- New .pcs entries 1640 23c0 23d0 23e0 23f0 (clipper paths), gen_vu regenerated.
+- Checked (turbo shots fl4c/fl4d, menu2): start cut-scene (crew in car, start
+  lights), the drive, the crash into the rail and the mini-map route all draw
+  right; menus fine. VU_CHECK route: 0 mismatches, no interpreter fallback.
+  Real time x2: 0 frames over 25 ms, 0-2 underruns, EE never waits; but the VU
+  stage idles only 0.8 s of 9.1 s (was ~4 s): next speed limit.
+- Debug aids added: VU_TRACE=<frame>:<pc>[:pairs] + VU_TRACE_PROG, VU_RING=1,
+  KICK_CHECK=<frame> (overflowed vertices with kick pc), FLAG_LAT_PROG=<pc>,
+  VU_STALL now per field (still off by default).
+
+## Stage speed with the flag delay + controller remapping (2026-11-30)
+- The user's play stuttered/crackled: keeping every flag update (FLAG_LAT=4)
+  left the VU stage 0.8 s idle of 9.1 s. tools/recomp_vu.py flag_liveness_lat:
+  an update is kept only if a read can see it in its window (L pairs on, until
+  the next update's L pairs pass); JR/run end/WAITQ/WAITP/LIMIT 96 keep it; sticky
+  or whole-status reads keep all. keepf = old analysis | new one (right for
+  FLAG_LAT 0 and 4). Kept now ~1 in 10. Recompiled = interpreter byte for byte
+  (fla vs fli shots), VU_CHECK 0 mismatches.
+- Real time: VU idle 2.2-3.3 s, GS idle 1.1-2.1 s; headless 0-4 frames over
+  25 ms (around the crash at ~6600), windowed 0-1. GS stage is ~80-88% busy:
+  next speed target.
+- Shots differ slightly from fl4c (camera nudged everywhere): from the fresh
+  test memory card, not the VU (interpreter run identical).
+- Remapping: wrc.ini pad_<control> = <input>[,<input>] for all 24 PS2
+  controls (config.h PS_ inputs; names in config.c). Analog inputs on buttons
+  give pressure (pad_in.press, pressure mode). Menu: Controls > Remap controller
+  (A bind, Y/Delete clear, Reset to defaults; menu writes all pad_ lines).
+  pad_capture() reads the press. Tested: MENU_TEST clear + save, bind + cancel,
+  bad name rejected, page layout (shots/remap_page.png). NOT tested with a
+  real button press or analog throttle in play.
+- Test hygiene: EXE=build/wrc_test.exe sh build.sh; MC_ROOT=memcard_test (test
+  runs no longer delete the user's save); MENU_DUMP=<ppm>; MENU_TEST key "clear".
+
+## CLUT switch cost (2026-11-30)
+- GS stage profile (PROF_GS=2): clut_load 29%, in the per-entry compare and
+  the 512-entry FNV hash run on every palette switch (~1500 a stage frame;
+  10M CSM1 loads a run, only 55k misses + 64k rereads).
+- Fix (gs.c): clut[] as 32 blocks of 16 halfwords with 64-bit hashes (blkh);
+  cache entries store their blocks + hashes; a switch compares/copies blocks
+  and clut_hash = hash of the 32 block hashes (content based, as before).
+- Checked: stage shots (34) and menu shots (13, vs a wrc_base.exe of the old
+  gs.c on the same test card) byte-identical.
+- Result: clut_load 2.6%; GS stage idle 1.1-2.1 s -> 4.4-4.5 s of 9.1 s; VU
+  stage idle 3.3-3.5 s. Windowed real time x2: 0 present gaps over 20 ms, 0
+  underruns, 0 frames over 25 ms. The GS stage now mostly waits for the VU
+  stage; VU time is spread over the recompiled pairs (no single hot spot).
+- Profiling by line: llvm-addr2line on the PROF offsets + image base
+  (scratchpad scripts did it inline; see this section's history).
+
+## VU1 per-pair overhead (2026-11-30)
+- VU stage profile by inlined frame (scratchpad inl.py: llvm-addr2line -a -i -f
+  over the PROF offsets): fx4 ~10%, clip_tick ~8%, lower ~7%, upper ~5%.
+- Chunk size is not the cost: VU_CHUNK=256 (tools/recomp_vu.py now reads it,
+  default 64) gave the same VU idle and a 7.5 min build. Kept 64.
+- fx4r (vu_core.h): results of ops with clamped inputs use min/max against
+  +-FLT_MAX (finite inputs cannot make NaN); denormals via FTZ+DAZ set in
+  MXCSR around each vu_run (restored after). Sources keep the full fx4; the I
+  register is now fx4'd (raw immediate bits).
+- Flag and clip pipelines hold the ready tick (vu_t.tick) instead of counters
+  decremented every pair; vu_t.due (earliest ready tick, may be early, never
+  late) makes an idle pair one compare. VU_CHECK snapshots now save the
+  pipelines, tick and due.
+- Checked: VU_CHECK 0 mismatches; 34 stage shots and 13 menu shots
+  byte-identical. Real time: VU idle 3.3-3.5 -> 4.1 s of 9.1 s, GS 4.6 s,
+  0-1 underruns, 0 frames over 25 ms.
+- Left (each a few %): lower LQ/SQ address work, source fx4, st4 masked stores,
+  ring_wake/ring_next sync between the stages.
+
+## VU0 macro ops inline (2026-11-30)
+- The last dropped frames (17-20 ms, frames 5466-5493, the stage load) were
+  the EE: PROF showed vu0_macro + set_flags at 78% (COP2 macro ops, called
+  out of line per instruction, scalar per lane).
+- runtime/vu0_macro.h: vu0_macro is now static always_inline in SSE, included
+  from ee.h. Generated code passes a constant word, so clang folds decode,
+  dest masks and registers; no EE regen needed. Rare ops (integer, VCALLMS,
+  MR32, LQI/SQI.., MTIR/MFIR, random) call vu0_macro_ref (the old vu0.c code).
+- Checked: a random-state harness (scratch, vu0_macro vs vu0_macro_ref, 4M ops
+  with inf/nan/denormal/edge values) 0 mismatches; 34 stage shots and 55 boot
+  and menu shots byte-identical to the previous build.
+- Result: worst EE frame 20 ms -> 8.4 ms; 0 frames over 17 ms, 0 underruns.
+- kernel.c exit line "frames: after STATS_FROM, EE work X ms" (stage ~2.2 ms).
+- Test hygiene: two runs at once must use separate MC_ROOT folders; a shared
+  card gave "memory card error" in one and shifted its whole timeline.
+  Other sessions (dmrecomp, clang builds) on the PC spoil real-time runs:
+  check per-process CPU before trusting a bad run.
+
+## Audio crackle report, log file, priorities (2026-11-30)
+- User report: smooth picture, "a lot of audio crackling". Clean windowed run:
+  0 underruns, 0 dropped. Under 8 busy threads (scratch burn.exe): 56
+  underruns following 97 slow frames: the EE/graphics threads were starved,
+  not the audio thread. During the user's play other sessions were building.
+- main.c: process ABOVE_NORMAL_PRIORITY_CLASS -> 8-thread load: 0 underruns,
+  0 frames over 17 ms. 16 busy threads (all cores) still break up (GPU driver
+  work outside the process starves); do not play during a full build.
+- spu2.c: audio thread THREAD_PRIORITY_TIME_CRITICAL; spu2_stats now atexit
+  (window close / menu exit too); underruns logged with frame (first 60).
+- main.c: a normal launch (stderr is a console: the Play WRC shortcut) writes
+  disc\wrc.log (previous run: wrc_prev.log). Read it after a user play test.
+- Stage mix level: core 1 voice sum peaks ~84000 (2.6x full scale) at
+  volume 100 (engine voices 6 and 8 play one sample in phase); 4.6% of stage
+  samples clip at volume 100, 0.04% at 50. libsd use is plain (MVOL 3fff,
+  no reverb, no VMIX writes), so this may be the game's own mix. Exit line
+  "spu2: voice sum peak ..." and SPU_PEAK_DUMP=<level> (voice list) added.
+  If crackle remains with 0 underruns in wrc.log, look here next.
+- Launcher: "Play WRC.lnk" in the game folder (wrc.exe ..\disc, console
+  minimized).
+- 2026-11-30 later: the user's wrc.log (first log file) showed 218 underruns,
+  340 frames of 17-25 ms, 1 load hitch of 671 ms at frame 755, display 60 Hz
+  then 120 Hz (main 5120x1440 monitor). A quiet run on the 120 Hz monitor
+  (GS_PRIMARY_MONITOR=1) was clean, so 120 Hz is not the cause; other
+  sessions' builds/tests were running during the user's play.
+- spu2.c audio cushion: playback starts and restarts only with PRIME (3072
+  frames, 64 ms) ready; running dry while playing counts as one underrun
+  (the count now counts events, not silence buffers). Drift drop (1 in 256)
+  now acts when queued + ring > PRIME + 2048. 12 busy threads: underruns
+  683 -> 0 (drops 15 -> ~17000, inaudible single samples). Latency +~30 ms.
+
+## "No sound" report (2026-11-30)
+
+The user's wrc.log showed normal mixing (466 key-ons, 0 underruns). New
+runtime/audiodiag.c logs at audio start and exit: the default output device,
+its volume/mute, this exe's mixer volume/mute ("audio:" lines), plus
+"spu2: device played N frames" (waveOutGetPosition). Check those lines first
+on any no-sound report. On this PC the default device was
+"Headphones (5- FiiO K11 R2R)", 100%, mixer 100%, frames played: the game
+side works. build.sh links -lole32 for it.
+
+## Silent output bug (2026-11-30), from the 64 ms cushion
+
+The drift skip in audio_thread could advance src past avail (a skip plus a
+full buffer when avail == n). rd then passed wr, `wr - rd` wrapped, the mixer
+saw the ring as full and wrote nothing, and the thread played zeros forever
+with 0 underruns counted. The user heard no sound at all. Fix: the copy loop
+stops at src == avail. SPU_OUT_RAW=<file> now writes exactly what goes to
+waveOut; compare its per-second RMS with SPU_WAV to prove the path.
+The earlier "12-thread load: 683 -> 0 underruns" was this bug (no reading,
+so no underruns), not the cushion. Real numbers after the fix: quiet stage run
+0 underruns, 0 frames over 17 ms; 12-thread load 50 underruns, 885 frames
+over 17 ms (the game itself falls behind).
+
+## Threads: measurements and spin (2026-11-30)
+- New exit line "gst: CPU after frame N: EE, VU stage, GS stage" (thread CPU
+  time after STATS_FROM). Quiet stage (9.1 s wall): EE 1.8 s, VU 5.1 s, GS 5.0 s.
+- GST_SPIN (default now 100, was 2000): spins before a stage sleeps on an
+  empty ring. 2000 cost ~1.1 s CPU per 9.1 s (GS stage 5.66 -> 5.02 s, VU
+  5.58 -> 5.14 s); 0 frames over 17 ms either way.
+- Under 12 busy threads (scratch burn.exe, 16 logical CPUs) both stages take
+  ~2.2x the CPU (SMT sharing): VU 11.4 s busy all 11.4 s wall, GS 10.4 s.
+  The VU stage is the limit there, the GS stage close behind; ~880 frames
+  over 17 ms, ~50 underruns, spin setting makes no difference.
+- DEP_CHECK=1 (vu.c, debug): repeats each VU1 run with the previous run's
+  writes put back. Route + drive: 4.66M runs, 46% depend on the run before,
+  almost all through registers (only 16k through memory). Programs 0000,
+  0408, 0010 never depend on the previous run; 03b0 (2.9M runs) 63% do.
+  So running VU1 runs on several threads needs segments that start at a
+  register-independent run (e.g. 0000) plus a private VU copy per worker
+  replaying its segment's VIF commands; output kept in order. Not built.
+
+## Parallel VU1 segments: not possible exactly (2026-11-30)
+- Tools (vu.c, debug, env-gated): DEP_CHECK=2 SEG_START=<pc>,.. [SEG_PRED=L]
+  repeats each run with all state "from before the segment" (registers, and
+  VU memory last written by a run of an earlier segment) set to random bits
+  or to the values L-1 segments back; reports dependent runs per (code hash,
+  pc) and which registers/qwords. RUN_SEQ=<frame> logs that frame's run order.
+- Run order on a stage frame: per object 0378 -> 0000 -> 0408 (codes 16c3,
+  f2a7, 0bc5..) and 0010 -> 03b0 xN (ebe7, a098).
+- No start program cuts the chain. SEG_START=0378,0010: 81% of runs read
+  state from an earlier segment (random), 32% even with state predicted
+  from one segment back (SEG_PRED=2), 52% from three back. The carried
+  registers hold real per-object data (vi9 a moving pointer; vf6, vf9,
+  vf16-31 in 0408/04f0/03b0; vf28/vf29 at 0378's start), not constants.
+- Memory carry-over (0378, 0010 reading qwords earlier runs wrote) is
+  predictable from the previous segment; registers are not.
+- So VU1 runs must stay in order on one thread. Faster VU1 means cheaper
+  recompiled code, not more threads.
+
+## Cheaper VU1 code (2026-12-01)
+- VU_BENCH=<frame>[:runs] (vu.c): captures the state before each of the next
+  runs (route frame 6250, 6000 runs), replays them 15x on one thread without
+  GIF output, prints the best pass in TSC ticks per pair; runs that replay
+  differently (VIF/kick state) are left out (858). Repeats within ~1%.
+  Run with GS_THREAD=0 --turbo (scratch bench.sh). Real-time timing varies
+  +-5%, too much for these steps. Exit line "gst: VU1 runs after frame N"
+  (TSC inside VU1 runs, pairs per run).
+- Results, ticks per pair: 15.4 before.
+  1. Flag/clip delays as constants in generated code (VU_REC_CONST_LAT; vu.c
+     interprets VU1 if FLAG_LAT/CLIP_LAT are not 4), queues behind v->pl:
+     14.1.
+  2. Lazy XGKICK reads: no per-pair KICK_TICK; KICK_SYNC before every VU1
+     store reads what the GIF would have read by that tick (memory only
+     changes by the program's stores, so the snapshots are the same):
+     12.6.
+  3. Chunk cuts outside loops (recomp_vu.py LOOP_CUTS; VU_LOOP_CUTS=0 the
+     old fixed cuts): a hot loop crossing a cut paid a dispatcher return
+     and a VF copy in/out each iteration: 11.7.
+  Ring queues (fl_h/cp_h heads, no shifting): no measurable change, kept.
+  Tried and off: local VI array (VU_LOCAL_VI=1): 12.3-12.7, slower
+  (register pressure); 128-pair chunks: slower.
+- Checked: VU_CHECK 4,676,013 runs, 0 mismatches; 34 stage + 65 boot/menu
+  shots byte-identical to the previous wrc.exe.
+- Real time, stage after frame 6150: VU stage CPU 5.25 -> 3.48 s, GS 5.17 ->
+  4.33 s. Under 12 busy threads: 924 -> 0 frames over 17 ms, 54 -> 0
+  audio underruns (VU stage now idles 2.8 s of the window).
+
+## GS stage: block-row memory access, GL state cache (2026-12-01)
+- gs_mem.c: gs_write_span32 / gs_read_span32 / gs_write_row / gs_read_row
+  now compute the swizzled address once per block row and take the pixels
+  from in-block offset tables (o32 8x8 words, o16 16x8, o8 16x16, o4 32x16,
+  built from the gs_addr functions). Scratch harness (old vs new gs_mem.c,
+  400k random ops over all 13 formats, random bp/bw/x/y/n): reads and the
+  whole 4 MB identical. Per pixel: CT32 5.1 -> 2.1 ticks, T8 6.9 -> 1.9,
+  T4 7.6 -> 3.4, CT16 5.1 -> 1.8.
+- gs_gl.c GL state cache (cgl* wrappers, all call sites of Enable/Disable
+  DEPTH/BLEND/SCISSOR, DepthFunc/Mask, ColorMask, UseProgram, ActiveTexture,
+  BindTexture 2D per unit, BindVertexArray, BindBuffer ARRAY, BlendEquation/
+  FuncSeparate, Scissor, DeleteTextures): skips calls that set what is set.
+  Reset when the context is made current. GS_GL_CACHE=0 turns it off.
+  ~1000 batches a stage frame set ~15 states each.
+- Checked: 34 stage + 65 boot/menu shots byte-identical.
+- Timing was under other sessions' load (3x mh2 + dmrecomp, ~7.5 cores):
+  GS stage CPU 7.69 -> 6.27 s and 6.16 -> 5.52 s vs the previous build,
+  GS idle up 1.1-1.7 s; repeat on a quiet PC.
+- Next GS costs (PROF_GS=2): AMD driver ~21% of samples, gsgl_flush_,
+  gif_transfer/packed_write/to_vertex/vertex_kick ~18% of own time,
+  clut_load + clut_hash ~7%, glBufferSubData per batch (vbo_put).
+
+## Vulkan back end (started 2026-12-01)
+Why: the AMD OpenGL driver is ~21% of the GS stage (1000 batches a stage
+frame, a glBufferSubData and ~15 state calls each). Vulkan can keep the
+vertices in a persistently mapped ring and the state in prebuilt pipelines.
+OpenGL stays the default until Vulkan matches it screenshot for screenshot.
+
+Toolchain (all in the tree, nothing to install):
+- runtime/vulkan/: Khronos headers v1.4.369, copied from dmrecomp
+  (SOURCE.md, Apache-2.0 OR MIT). The loader is vulkan-1.dll, opened at run
+  time; nothing links against Vulkan.
+- runtime/shaders/*.vert|*.frag -> tools/shaders.py build <glslang> ->
+  runtime/gs_vk_spv.c/.h (checked in; `python -I tools/shaders.py check`
+  catches a stale build). glslang on this PC:
+  C:\Users\Destroyer\Android\Sdk\emulator\lib64\vulkan\glslangValidator.exe
+  (14.3.0, from the Android SDK emulator).
+- runtime/vk_ctx.h (entry points, VkCtx), runtime/gs_vk.c.
+
+Steps:
+1. DONE: device + self-test. GS_RENDERER=vulkan: instance, the discrete GPU
+   (RX 7900 XTX, Vulkan 1.4.359), device, queue, pool; a triangle drawn with
+   the SPIR-V shaders into 64x64 and read back exactly (11 ms). OpenGL
+   still draws.
+2. DONE (bridge): GS_RENDERER=vulkan with a window: the window gets a Vulkan
+   surface + swapchain (gs_vk.c gsvk_attach); OpenGL draws in a hidden
+   window of its own (glwnd). present_rect_ renders the picture (aspect,
+   area filter, menu overlay) into an offscreen FBO of the client size,
+   glReadPixels, gsvk_present_pixels copies it to an R8G8B8A8 image and
+   blits it (flipped, format-converted) into the swapchain image. vsync:
+   choose_vsync -> gsvk_set_vsync: FIFO, the picture presented `interval`
+   times (refresh/60, like wglSwapInterval); immediate when off (starts
+   immediate). Resize/F11 rebuild the swapchain (seen: 1280x960 ->
+   3440x1440). Checked 2026-12-01: stage drawn upright in the window (Dell),
+   F11 fullscreen, NO_VSYNC immediate / vsync FIFO; 6340 frames, 14 over
+   17 ms (the read-back at 3440x1440 costs a few ms; a first run under
+   another session's load had 892). OpenGL default unchanged: 99 shots
+   identical. Window code stays in gs_gl.c (no gs_win.c yet). Not checked:
+   leaving fullscreen, the menu over Vulkan, minimising.
+3. DONE (2026-12-01): device layer. Decision: keep the GS logic (targets,
+   handoff, texture cache, read-backs, Z sync, batching) shared and route
+   every GPU operation through runtime/gsdev.h: dev_tex_new/free/upload,
+   dev_clear_color/depth, dev_put_rgba (memory -> target, scaled),
+   dev_copy_rect (handoff, self-copy, colour-wrap copies), dev_read_down
+   (+ _async/map/unmap/free: the PBO captures), dev_read_depth,
+   dev_draw_batch (dev_batch: target, depth, scissor, z test/write, colour
+   mask, blend + equation, lines, 7 textures, alpha-fail passes, uniforms),
+   dev_resolve (colour wrap / FBMSK). The OpenGL device is the "GL device"
+   section of gs_gl.c (dtex = GL texture name; FBOs made per colour/depth
+   pair by fbo_for and dropped with their textures). Present + the menu
+   overlay are still GL code in present_rect_. Checked: 99 shots identical,
+   real-time stage GS 4.27 s vs 4.44 s, 0 slow frames, 0 underruns.
+4. DONE (2026-12-01): the Vulkan device (gs_vk.c "the Vulkan device"),
+   switched on by GS_RENDERER=vulkan or wrc.ini `renderer = vulkan`
+   (GS_RENDERER=gl forces OpenGL); no OpenGL context is made then.
+   - Images: dtex = index into img[]; each keeps its layout, a change is a
+     full barrier (ends the render pass). Transfers end the pass (xfer()).
+   - 3 frame slots: command buffer, fence, 64 MB staging, 32 MB vertex
+     ring, descriptor pool; freed images/framebuffers wait in the slot's
+     trash until its fence. Submit at present, at a synchronous read-back
+     (finish), or when staging/vertices run out.
+   - Batches: render pass per (RGBA8/RGBA32F, depth), framebuffer per
+     (colour, depth), pipelines by key (format, depth, z test/write, colour
+     mask, blend + equation, lines; 17 on the route), dynamic viewport +
+     scissor, uniforms as a 192-byte push block (tools/vk_shaders_from_gl.py
+     makes gs_draw.vert/frag from gs_gl.c's GL shaders), 7 combined samplers,
+     dual-source blend (device feature). Resolve pass: gs_resolve.frag.
+   - Read-backs: blit (nearest) to a scratch image + copy to a host buffer;
+     exact mode copies full scale and subsamples; async ones per owner with
+     the serial of their submit.
+   - Present: blit of the picture rect into the swapchain (linear when
+     smooth), FIFO x interval or immediate; one acquire semaphore per slot.
+   Checked: 34 stage + 65 boot/menu shots BYTE-IDENTICAL to OpenGL; window
+   runs with and without vsync, 0 gaps. Real time: 0 frames over 17 ms, 0
+   underruns, but the GS stage takes 5.1-5.6 s vs OpenGL 3.7-4.0 s: 10
+   synchronous read-back waits a frame (67585 on the route) and a texture
+   descriptor set written per batch (6.4M). Not on Vulkan yet: the in-game
+   menu overlay (logged once), the area-filter present (bilinear blit).
+5. Read-backs and async captures on Vulkan (image -> buffer + fence).
+6. Colour wrap resolve, mipmaps, the menu overlay, the area-filter present.
+7. Speed: one submit per frame where possible, no idle waits.
+8. Parity: GS_SHOT with GS_RENDERER=vulkan vs OpenGL on the 34 stage + 65
+   boot shots; then speed; then make it the default (wrc.ini renderer =).
+
+## Vulkan speed work (2026-12-01)
+Stage, real time, GS stage CPU after frame 6150 (OpenGL 3.5-3.7 s):
+- start 5.1-5.6 s. Per-image texture sets (set0 made once) 4.9; skipping
+  unchanged pipeline/viewport/scissor/push/vertex-buffer binds 4.5;
+  bindless (one array of every image, written at image creation, update-
+  after-bind, slots reused only after their fence) + per-draw records in a
+  storage buffer read by gl_InstanceIndex (no push constants, sets bound
+  once per command buffer; shaders target Vulkan 1.2) 4.2-4.4; per-slot
+  command pools (VK_POOL_RESET=0 the old reset) no change; runs of draws
+  as one vkCmdDrawIndirect (VK_INDIRECT=0 off) no change.
+- Why runs stay short: consecutive batches alternate blend on/off (2.8M
+  flips on the stage), depth write and alpha write (2.1M each): opaque and
+  translucent draws interleave. Blend on/off and colour masks could move
+  into the shader (dual-source factors), depth write cannot.
+- Stage facts: 0 read-back waits after frame 6150 (all 67585 are in boot/
+  menus/loading), 1 submit a frame, ~18 render passes and ~27 barriers a
+  frame, 5500 draws a frame; recording them ~2.5 ms a frame.
+- Counters at exit ("vk: ..." lines): submits, read-back waits and time,
+  passes, barriers, draws, indirect calls and what ended runs, which
+  pipeline-key bits flipped.
+- All steps: 99 shots byte-identical to OpenGL. Vulkan still costs ~15%
+  more GS-stage CPU than OpenGL here; OpenGL stays the default.
+
+## Codex review of the renderer work (2026-12-01)
+Codex (read-only) found, all checked against the code and fixed:
+1. Vulkan colour-wrap resolve wrote the whole image; GL kept the batch
+   scissor (scratch outside it is stale). dev_resolve now takes the scissor
+   (wrap_begin keeps it in srect_last); both back ends use it.
+2. Vulkan: no memory dependency when a layout does not change (copy after
+   copy into one image, pass after pass on one target). mem_barrier() (all
+   commands, all memory) before every transfer (xfer) and every render
+   pass; a TRANSFER->HOST barrier after each read-back copy.
+3. GL fbo_for can evict the source FBO when making the destination's: the
+   copy looks the source up again (also the earlier cold-cache binding bug:
+   both looked up before binding).
+4. A failed vkQueueSubmit marked its slot pending with a reset fence: now
+   not pending (retired, device idled) and present skips that frame.
+5. The resolve set bound_vb = 1 even when no vertex buffer was bound.
+6. Swapchain rebuild destroyed present semaphores presentation may still
+   hold: they are kept and reused.
+7. GST_SPIN read by both graphics threads at first use: set in gst_init.
+Also: shaderSampledImageArrayDynamicIndexing is now enabled (the draw
+shader indexes the image array). Noted, not changed: VU_CHECK cannot see
+GIF byte differences (the kick is suppressed in the reference run); the
+screenshot sets cover the lazy kick reads. VU_STALL=1 with compiled code
+was already inexact.
+Checked after the fixes: 99 shots byte-identical on GL and on Vulkan.
+Exit: once a turbo test (one of four run at once) kept spinning after its
+last log line and could not be opened (taskkill: no instance; WMI
+Terminate worked). Not reproduced (four at once x2, sequential x3). Added
+vk_atexit: gst_sync + vkDeviceWaitIdle before the driver unloads.
+Timing after the fixes was taken with another session's bmx2 on 2.7 cores
+(Vulkan 4.8-4.95 s, GL 3.8-4.3 s): repeat on a quiet PC to see what the
+new barriers cost.
+
+## In-game menu on Vulkan (2026-12-01)
+- gs_vk.c: after the picture blit, draw_menu() draws the menu bitmap into
+  the swapchain image: a render pass on sfmt (LOAD/STORE), image view +
+  framebuffer per swapchain image (sview/sfb, made lazily, destroyed with
+  the swapchain), pipeline with alpha blend SRC_ALPHA/ONE_MINUS_SRC_ALPHA
+  and alpha ZERO/ONE (window stays opaque), linear sampler, shaders
+  runtime/shaders/menu.vert/.frag. gs_gl.c's Vulkan present uploads the
+  bitmap when menu_version() changes and sizes it as menu_overlay does.
+- Checked: MENU_TEST=300:<keys> in a Vulkan window on the Dell: the paused
+  menu looks the same as on OpenGL (zoomed screenshots side by side);
+  closes with Back, the game goes on, 0 gaps. Not checked: F11 / resize
+  with the menu open (the Xbox Game Bar overlay blocked the clicks), Esc
+  and real settings changes by hand. Note: MENU_TEST without a final
+  "back" leaves the menu open forever (by design).
+- Codex review of it, fixed: descriptor set allocated before the
+  swapchain image changes layout (the fallback barrier assumed
+  TRANSFER_DST); a failed submit replaces its slot's acquire semaphore
+  (it stays signalled); each swapchain gets new present semaphores (old
+  ones in old_sem, freed in vk_atexit); menu setup checks every step,
+  cleans up and does not retry; the menu shows only after its first
+  upload. Not handled: tracked image layouts after a failed (out of
+  memory) submit.
+
+## Smooth (area-filter) present on Vulkan (2026-12-01)
+- One swapchain pass, draw_screen(): Smooth draws the picture through
+  runtime/shaders/area.frag (= gs_gl.c pfs_src) with quad.vert (push dst +
+  src uv), then the menu (menu.frag, blended). Sharp: nearest blit, then
+  the pass only for the menu. If the pass cannot be made, Smooth falls back
+  to a bilinear blit (GS_PRESENT_BILINEAR=1 forces it, as on OpenGL). The
+  present pipelines are made when the window is attached (1 ms).
+- Checked: the Smooth boot screen text looks the same as OpenGL (zoomed
+  window screenshots); window run 0 gaps. A 124 ms frame at 154 seen once
+  in a window did not come back (draw pipelines all < 5 ms: logged when
+  slower, "vk: pipeline ... took").
+- Codex review: an area-pipeline failure no longer disables the menu (area
+  is optional); sampler creation is checked.
+
+## Menu crash and movie buzz (2026-12-01)
+- World Rally Championship / Single rally closed the game: EVO_OPT4 asks
+  AllocSysMemory for a whole voice clip (1,097,232 and 822,944 bytes) and our
+  heap_alloc called exit(1). The real call returns 0; the driver (IRX 0x4dd4)
+  then asks QueryTotalFreeMemSize, takes half and streams the clip. heap_alloc
+  now returns 0 (logs "iop: no room"), sysmem 7 = largest hole, 8 = sum of
+  holes over both heap ranges. Both routes reach Monte Carlo stage 1.
+- Buzz in the movie at frames 1029-1317 (94 Hz = the 2048-byte ring, 512
+  frames): the movie feeder thread (IRX 0x10590) waits on a semaphore that
+  the transfer handler (0x10370) signals once per 1024-byte half. Block
+  transfers never raised that interrupt, so the ring looped. iop.c
+  run_trans_handlers now raises it per half (spu2_block_halves); the next
+  boundary is kept in iop_next_wake so recompute_next does not drop it.
+- Checks: SPU_WAV + a period scan (512-sample autocorrelation gone);
+  IOP_HEAP_LOG=1 lists allocations of 16 KB and more. --log-spu 1 logs
+  block start/stop. Not heard by ear yet.
+- Codex review of this fix, applied: a thread with no stack is not created
+  (KE_NO_MEMORY, module start exits loudly); one interrupt stack (irq_stack)
+  for transfer handlers and timers, freed by iop_reset, fatal if missing;
+  iop_reset clears trans_h and stops block streams; a restarted ring counts
+  halves from 0 (spu2 bt.gen); trans_h.pending counts completions (one
+  handler call each, at most 2 halves per check). Not changed: a fragmented
+  heap can still defeat the driver's half-of-free fallback (as on hardware).
