@@ -3,6 +3,7 @@
 Where the WRC: World Rally Championship recomp stands against `docs/modern-port-checklist.md` (the checklist shared
 by all the recomps). Section numbers match the checklist. Status as of 2026-12-03 (work in progress, not released),
 from `NOTES.md` and a search of `runtime/`. "Not found" means a search did not find it, not that it is proven absent.
+The project is in git at ADHD-TISM/WRC-Recomp since 9345d49.
 
 | Mark | Meaning |
 |------|---------|
@@ -44,7 +45,6 @@ from `NOTES.md` and a search of `runtime/`. "Not found" means a search did not f
 
 In this order. The game itself comes first: it is not yet checked from start to finish.
 
-0. Put the project under git (it has no repository yet), so work can be tracked and reviewed.
 1. Play coverage (medium): every rally and stage, championship mode, saves by hand.
 2. Disc handling (14): read the disc image directly instead of an extracted folder, with serial and hash checks.
 3. Crash reports (15) and config versioning (17).
