@@ -10,8 +10,8 @@
 - **Repo:** git, public at github.com/ADHD-TISM/WRC-Recomp. The README says
   "very early, not playable yet". The user pushes; commits stay local until
   then.
-- **Last commits:** `815d100` (async flare Z reads), then the commit that
-  adds this file. Everything is installed in `build\wrc.exe`.
+- **Last commits:** `c277cb5` and `d9d052e` (autopilot), `73c96b0` (Codex
+  review fixes). Everything is installed in `build\wrc.exe`.
 
 ## Rules from the user (keep them)
 - **Never touch** `disc\memcard` (the user's save) or `disc\wrc.ini`. Tests
@@ -53,17 +53,10 @@
     7 gaps, 1 underrun, no frame over 50 ms).
 
 ## Open, in order
-1. **Codex reviews owed** (its usage limit blocked them) for the code of
-   loop passes 3, 4, 7, 8 and 10:
-   - pass 3: stick deadzone rescale, GS drain counters;
-   - pass 4: lens-flare row cache and the `fn 0x1618e0` hook;
-   - pass 7: widescreen `ws_sync`;
-   - pass 8: crash handler;
-   - pass 10: Vulkan async Z rows: `vkd_read_depth_async`,
-     `vkd_async_peek` (fence polling, retiring slots in order), and `gs.c`
-     `zpend`.
-
-   Range: `git diff 0839cd9..HEAD -- wrcrecomp/runtime wrcrecomp/tools`.
+1. **Codex reviews: done** (2026-12-04, commit 73c96b0). Fixed and declined
+   findings are in the `loop-plan.md` Log. New code since then has had no
+   review yet. Flare shots differ between runs of one build: compare
+   Monaco shots by eye.
 2. **Autopilot works** (`AUTOPILOT=1`, NOTES "Autopilot"). It finds the
    road by scanning EE RAM. 5 of 6 Time trial stages tried reach their
    results; on Monaco SS1 the replay, exit, record entry and high-score
