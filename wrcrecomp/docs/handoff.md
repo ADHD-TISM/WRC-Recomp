@@ -64,36 +64,12 @@
      `zpend`.
 
    Range: `git diff 0839cd9..HEAD -- wrcrecomp/runtime wrcrecomp/tools`.
-2. **Autopilot** (the user asked for it), so that a scripted run can finish
-   a stage. That unlocks testing of results, the next stage, saving, replays
-   and unlocks. Found so far (Monaco SS1, Time trial, EE RAM dumps at
-   frames 4600/4610/4620 with throttle only; scratch tools `findcar.py`,
-   `findfwd.py`, `findpath2.py`):
-   - **Car world matrix:** the pointer is the global `*(u32*)0x0022e664`
-     (it pointed at heap 0x00c96450). Rows: right at +0x00, up at +0x10,
-     forward at +0x20; the position x, y, z at +0x30. Y is up, and 1 unit is
-     about 1 m.
-   - **Car rotation alone:** the global block at `0x0022f340` (3 rows).
-   - **Physics body:** heap 0xc98640, with mass 1450 and gravity -9.8067.
-   - **Chase camera:** eye at `0x0022fb20`, look-at at `0x0022fb40`.
-   - **Road mesh:** longitudinal lines, one vec4 per point (x, y, z, w),
-     points about 5 units apart, about 1006 points per line (about 5100
-     units). Several parallel lines across the road sit 0x3f00 bytes apart
-     in the heap (at frame 4600: 0x00f74980, 0x00f78880, 0x00f7c780,
-     0x00f80680, plus copies around 0xcb2f50 and 0xdb2f00). Their addresses
-     are heap addresses and change per stage.
-   - **Next steps:**
-     - find a global pointer to the road mesh, or scan for these lines at
-       stage start;
-     - take the middle line, or the average, as the centerline;
-     - each frame, find the nearest point, aim at a point about 25 units
-       ahead, and steer by the sign and size of the angle between the car's
-       forward axis and that target (left stick X); hold X for throttle and
-       ease off in sharp bends;
-     - add it to `pad.c` as `AUTOPILOT=1` for player 1, used only when
-       PAD_SCRIPT is set;
-     - test on Monaco SS1 until it finishes, then check the results screen
-       and the save.
+2. **Autopilot: done for Monaco SS1** (`AUTOPILOT=1`, NOTES "Autopilot").
+   The car finishes the stage (2:06.60), the results, replay, exit, record
+   entry and high-score save all work. Next: run it on other stages and
+   surfaces, then a whole rally (next stage after the results) and a
+   championship with saves. The route for the menus after the finish is in
+   NOTES.
 3. **Hand tests for the user:**
    - the stick deadzone feel;
    - the crash dialog and widescreen in a window;

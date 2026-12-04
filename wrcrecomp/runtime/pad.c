@@ -32,6 +32,7 @@
 #include "iop.h"
 #include <windows.h>
 #include <stdlib.h>
+#include <math.h>
 
 /* button bits of the 16-bit word (data[2] low byte, data[3] high byte), active low */
 enum {
@@ -242,6 +243,104 @@ static int intro_press(void) {
     return g_frame - pressed < 6 ? B_CROSS : 0;
 }
 
+/* AUTOPILOT=1 (test runs with PAD_SCRIPT only): steers player 1's car along
+   the road so a scripted run can finish a stage. The script still holds X
+   (throttle); the autopilot sets the left stick X and lets go of X in sharp
+   bends. Data (NOTES "Autopilot"):
+   - car world matrix: *(u32*)0x22e664 -> rows right +0x00, up +0x10,
+     forward +0x20, position +0x30 (Y up, 1 unit ~ 1 m);
+   - road lines: *(*(*(u32*)0x2190fc + 0x6c) + 0xd4) + 8 = table of pointers
+     to parallel lines across the road (vec4 x y z w, up to 1008 points ~5
+     units apart, in driving order); the middle line is taken as the path. */
+static int autopilot_on = -1;
+static u32 ap_rd(u32 a) { a &= 0x1ffffff; return a + 4 <= sizeof ee_ram ? *(u32 *)(ee_ram + a) : 0; }
+static int ap_ptr(u32 a) { a &= 0x1ffffff; return a >= 0x100000 && a < sizeof ee_ram - 0x10 && !(a & 3); }
+static const float *ap_vec(u32 a) { return (const float *)(ee_ram + (a & 0x1ffffff)); }
+static int ap_finite(const float *v) { for (int i = 0; i < 3; i++) if (!(v[i] > -1e6f && v[i] < 1e6f)) return 0; return 1; }
+
+/* the lines' table and count; 0 if not in a stage */
+static int ap_lines(u32 *tab) {
+    u32 a = ap_rd(0x2190fc); if (!ap_ptr(a)) return 0;
+    u32 b = ap_rd(a + 0x6c); if (!ap_ptr(b)) return 0;
+    u32 c = ap_rd(b + 0xd4); if (!ap_ptr(c)) return 0;
+    *tab = c + 8;
+    u32 l0 = ap_rd(*tab); if (!ap_ptr(l0)) return 0;
+    const float *p0 = ap_vec(l0); if (!ap_finite(p0)) return 0;
+    int n = 1;
+    for (; n < 64; n++) {                 /* the next line starts within 50 units of the last (~32 seen) */
+        u32 l = ap_rd(*tab + 4 * n); if (!ap_ptr(l)) break;
+        const float *q = ap_vec(l), *r = ap_vec(ap_rd(*tab + 4 * (n - 1)));
+        if (!ap_finite(q)) break;
+        float dx = q[0] - r[0], dy = q[1] - r[1], dz = q[2] - r[2];
+        if (dx * dx + dy * dy + dz * dz > 2500.f) break;
+    }
+    return n;
+}
+
+/* points in a line: until a gap over 40 units or a bad value (outer lines repeat points) */
+static int ap_npts(const float *L) {
+    int n = 1;
+    for (; n < 1008; n++) {
+        const float *a = L + 4 * (n - 1), *b = L + 4 * n;
+        if (!ap_finite(b)) break;
+        float dx = b[0] - a[0], dz = b[2] - a[2], d = dx * dx + dz * dz;
+        if (d > 1600.f) break;
+    }
+    return n;
+}
+
+static void autopilot(pad_in *p) {
+    static u32 last_line; static int idx, finished; static float px, pz, speed; static u64 last_log;
+    u32 car = ap_rd(0x22e664), tab;
+    if (!ap_ptr(car)) return;
+    const float *M = ap_vec(car);
+    if (!ap_finite(M) || !ap_finite(M + 8) || !ap_finite(M + 12)) return;
+    int nl = ap_lines(&tab); if (nl < 1) return;
+    u32 line = ap_rd(tab + 4 * (nl / 2));
+    const float *L = ap_vec(line);
+    int np = ap_npts(L); if (np < 8) return;
+    float cx = M[12], cz = M[14];
+    /* nearest point: whole line on a new line, else a window from the last index */
+    int lo = 0, hi = np - 1;
+    if (line == last_line) { lo = idx - 20 < 0 ? 0 : idx - 20; hi = idx + 60 > np - 1 ? np - 1 : idx + 60; }
+    else { last_line = line; px = cx; pz = cz; speed = 0; finished = 0; LOG("autopilot: new road line at frame %llu\n", (unsigned long long)g_frame); }
+    float best = 1e30f; int bi = lo;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = lo; i <= hi; i++) {
+            float dx = L[4 * i] - cx, dz = L[4 * i + 2] - cz, d = dx * dx + dz * dz;
+            if (d < best) { best = d; bi = i; }
+        }
+        if (best <= 1600.f || (lo == 0 && hi == np - 1)) break;
+        lo = 0; hi = np - 1;                    /* lost the car (restart, replay): search the whole line */
+    }
+    idx = bi;
+    /* hands off once the stage is done (near the line's end and stopped) and
+       whenever the car is off the road (replays, menus): the stick would move
+       menu choices */
+    if (bi >= np - 60 && speed < 1.f && !finished) { finished = 1; LOG("autopilot: stage end at frame %llu (point %d/%d), hands off\n", (unsigned long long)g_frame, bi, np); }
+    if (finished || best > 1600.f) { px = cx; pz = cz; return; }
+    float v = sqrtf((cx - px) * (cx - px) + (cz - pz) * (cz - pz)) * 60.f;   /* units per second */
+    if (v < 200.f) speed = speed * 0.9f + v * 0.1f;
+    px = cx; pz = cz;
+    /* target: walk the line ahead by 12 units + 0.6 s of travel */
+    float ahead = 12.f + speed * 0.6f, walked = 0; int ti = bi;
+    while (ti + 1 < np && walked < ahead) {
+        float dx = L[4 * (ti + 1)] - L[4 * ti], dz = L[4 * (ti + 1) + 2] - L[4 * ti + 2];
+        walked += sqrtf(dx * dx + dz * dz); ti++;
+    }
+    float tx = L[4 * ti] - cx, tz = L[4 * ti + 2] - cz;
+    float fwd = M[8] * tx + M[10] * tz, side = M[0] * tx + M[2] * tz;
+    float ang = atan2f(side, fwd);                          /* + = target on the car's right */
+    float s = ang / 0.35f; if (s > 1) s = 1; if (s < -1) s = -1;
+    int lx = 0x80 + (int)(s * 127.f); p->lx = (u8)(lx < 0 ? 0 : lx > 255 ? 255 : lx);
+    if (fabsf(ang) > 0.5f && speed > 15.f) p->buttons &= (u16)~B_CROSS;   /* ease off in sharp bends */
+    if (g_frame - last_log >= 120) {
+        last_log = g_frame;
+        LOG("autopilot: frame %llu lines %d pt %d/%d off %.1f speed %.1f ang %.2f lx %d pos %.0f %.0f\n",
+            (unsigned long long)g_frame, nl, bi, np, sqrtf(best), speed, ang, p->lx, cx, cz);
+    }
+}
+
 /* one player's input; returns whether that player's pad is plugged in */
 static int read_host(int port, pad_in *p) {
     p->buttons = 0; p->lx = p->ly = p->rx = p->ry = 0x80; memset(p->press, 0, sizeof p->press);
@@ -272,6 +371,8 @@ static int read_host(int port, pad_in *p) {
 
     if (g_cfg.gamepad && g_cfg.pad2 != 2 && xi_read(0, &x)) gamepad_in(p, &x);
     p->buttons |= (u16)intro_press();
+    if (autopilot_on < 0) { const char *e = getenv("AUTOPILOT"); autopilot_on = e && atoi(e) && nscripts[0] > 0; }
+    if (autopilot_on) autopilot(p);
     return 1;
 }
 

@@ -819,10 +819,27 @@ new barriers cost.
   gsgl_row_depth_async / _poll, gs.c zpend[4]). Real time, sun in view: 7 gaps,
   1 underrun, 0 frames over 50 ms. FLARE_EVERY stays 4 (1 was worse).
 
-## Autopilot groundwork (2026-12-04, unfinished; see docs/handoff.md)
+## Autopilot (2026-12-04): a scripted run finishes a stage
+`AUTOPILOT=1` (only with PAD_SCRIPT) steers player 1 along the road; the
+script still holds X. Code: pad.c `autopilot()`.
 - Car world matrix: *(u32*)0x22e664 -> 4x4 (rows right/up/forward, pos at
   +0x30); Y up, ~1 unit = 1 m. Car rotation also at global 0x22f340; chase
   camera eye 0x22fb20, look-at 0x22fb40; physics body (mass 1450) in heap.
-- Road mesh: parallel longitudinal lines (vec4 points ~5 units apart, ~1006
-  points, ~5100 units per line for Monaco SS1), 0x3f00 bytes apart in the
-  heap (0xf74980, 0xf78880, 0xf7c780, 0xf80680 at frame 4600).
+- Road lines: global 0x2190fc -> obj; obj+0x6c -> o2; o2+0xd4 -> table;
+  table+8 = pointers to 24 parallel lines across the road (Monaco SS1), each
+  up to 1007 vec4 points ~5 units apart in driving order, the whole stage.
+  Lines 10-13 are the flat road, the outer ones climb the banks and repeat
+  points. Adjacent lines start up to ~32 units apart (first points).
+- Steering: nearest point on the middle line, target 12 units + 0.6 s of
+  travel ahead, stick = angle / 0.35 rad (full lock), X released when the
+  angle is over 0.5 rad above 15 units/s. Hands off once the car stops within
+  60 points of the line's end (the finish was point 956/1007) and whenever it
+  is over 40 units from the line (replay, menus).
+- Monaco SS1 Time trial (scratch ap5.sh = cover_tt.sh tag 0 0 0 + AUTOPILOT):
+  car stays 1-5 units from the line, finishes at frame ~11500 in 2:06.60
+  (record, the old one 2:15.00). After it: results (X) -> replay, X opens
+  its options; down x4 = exit stage, "< no >" needs Right, then X -> record
+  name entry (X on "ok") -> save replay / retry stage / return to main menu
+  -> main menu. HIGHSCORE.DAT and SETTINGS.DAT change on the test card.
+- Not tried yet: other stages and surfaces, a whole rally (next stage
+  after the results), championship saves, two players.
