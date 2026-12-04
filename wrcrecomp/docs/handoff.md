@@ -31,8 +31,15 @@
   Never push: give the user the push command.
 - **Reference regression:** the World Rally Championship route, with shots
   byte-identical to `shots/heapw3` (17 shots, every 500 frames to frame
-  9000). The route is in `NOTES.md`, and every loop pass in `loop-plan.md`
-  uses it.
+  9000). Every loop pass in `loop-plan.md` uses it. Run it from
+  `wrcrecomp` with a fresh copy of `disc\mc_user` as `disc\mc_<tag>`:
+
+      B="600:right,606:-,700:x,706:-,1000:x,1006:-,1300:x,1306:-,1600:start,1606:-,1900:x,1906:-"; X=""
+      for f in 2900 3200 3500 3800 4100 4400 4700 5000 5300; do X="$X,$f:x,$((f+6)):-"; done
+      MC_ROOT=mc_<tag> GS_SHOT=../shots/<tag> GS_SHOT_EVERY=500 PAD_SCRIPT="$B,2600:x,2606:-$X" \
+        build/wrc_test.exe --turbo --no-window --frames 9000 ../disc
+
+  Then `cmp` each `shots/heapw3/*.ppm` with `shots/<tag>/`.
 
 ## What works (tested by scripted runs)
 - **Coverage:**
