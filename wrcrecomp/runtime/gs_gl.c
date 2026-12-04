@@ -1558,10 +1558,12 @@ int gsgl_row_depth_async(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, void *owner) 
     for (u32 c = x; c < x + 32; c++) if (z->local[c]) return 0;   /* local memory holds these: the waiting path syncs them */
     return vkd_read_depth_async(t->ztex, (int)(x * S), (int)(y * S), (int)(32 * S), S, owner, 0) ? S : 0;
 }
-/* 1 and out filled (Z as gsgl_sync_z stores it) once the read for owner landed */
+/* 1 and out filled (Z as gsgl_sync_z stores it) once the read for owner landed;
+   -1 if it never will (its submit failed); 0 not yet */
+int vkd_async_lost(void *, int);
 int gsgl_row_depth_poll(void *owner, int s, u32 out[32]) {
     const float *d = vkd_async_peek(owner, 0);
-    if (!d) return 0;
+    if (!d) { if (vkd_async_lost(owner, 0)) { vkd_async_release(owner, 0); return -1; } return 0; }
     for (u32 xx = 0; xx < 32; xx++) {
         double v = (double)d[xx * (u32)s] * 4294967296.0;
         out[xx] = v <= 0 ? 0 : v >= 4294967295.0 ? 0xffffffffu : (u32)(v + 0.5);

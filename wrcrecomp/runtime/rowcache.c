@@ -9,16 +9,19 @@
 #include <string.h>
 #include <stdlib.h>
 
-typedef struct { u32 bitblt, x0, y; int valid; u32 row[32]; } rowc_t;
+typedef struct { u32 bitblt, x0, y; int valid; u64 seq; u32 row[32]; } rowc_t;
 static rowc_t rowc[16]; static int rowc_next;
 static SRWLOCK rowc_lock = SRWLOCK_INIT;
 
-void rowcache_put(u32 bitblt, u32 x0, u32 y, const u32 *row) {   /* GS stage */
+/* seq: the order the reads were queued in (gs.c); async reads can land out of
+   order, so an older read never replaces a newer one (Codex) */
+void rowcache_put(u32 bitblt, u32 x0, u32 y, const u32 *row, u64 seq) {   /* GS stage */
     AcquireSRWLockExclusive(&rowc_lock);
     rowc_t *e = 0;
     for (int i = 0; i < 16; i++) if (rowc[i].valid && rowc[i].bitblt == bitblt && rowc[i].x0 == x0 && rowc[i].y == y) e = &rowc[i];
+    if (e && e->seq > seq) { ReleaseSRWLockExclusive(&rowc_lock); return; }
     if (!e) { e = &rowc[rowc_next]; rowc_next = (rowc_next + 1) & 15; e->bitblt = bitblt; e->x0 = x0; e->y = y; }
-    memcpy(e->row, row, sizeof e->row); e->valid = 1;
+    memcpy(e->row, row, sizeof e->row); e->valid = 1; e->seq = seq;
     ReleaseSRWLockExclusive(&rowc_lock);
 }
 /* 2: the same row; 1: a neighbour (out = the row read nearest to x, shifted so that

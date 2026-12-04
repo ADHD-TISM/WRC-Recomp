@@ -186,3 +186,20 @@ or full screen on Vulkan:
     brighter glare.
   - Codex review DEFERRED (limit).
 - 2026-12-04: autopilot groundwork found (car matrix, road lines); handoff written to docs/handoff.md.
+- 2026-12-04: autopilot (c277cb5, d9d052e): scans EE RAM for the road
+  lines; 5 of 6 Time trial stages tried reach their results.
+- 2026-12-04: owed Codex review of passes 3, 4, 7, 8, 10 done (range
+  0839cd9..c277cb5). Fixed:
+  - flare rows shared one refresh timer (one row could starve the others);
+  - async Z rows published in slot order (an older read could win); the
+    row cache now keeps the newest read per row;
+  - a failed Vulkan submit handed out unwritten read-back buffers;
+  - the crash filter took the CRT stderr lock and loaded dbghelp (deadlock
+    risks), called DEP faults writes, and always named wrc.log;
+  - autopilot bounds and the stage-end latch.
+  Declined:
+  - right-stick press thresholds moved ~3% (13000 -> 13429 raw): intended,
+    the thresholds are a share of the rescaled travel;
+  - GS drain counters also count with GS_THREAD=0: a log line only;
+  - ws_sync's flag is a volatile int (atomic on x86); a toggle can stretch
+    one queued frame: cosmetic, one frame.

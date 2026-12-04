@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include <windows.h>
+#include <io.h>
+#include <stdarg.h>
 
 ee_state ee;
 int g_log_sys, g_log_io, g_turbo;
@@ -35,21 +37,41 @@ static void missing_code(u32 addr, const char *what) {
  * window run says so in a message box with both paths. CRASH_TEST=<frame> raises an
  * access violation at that frame (to check this path). */
 typedef BOOL (WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, int, void *, void *, void *);
+/* set by crash_install: the filter takes no CRT stream lock (another thread may
+   have crashed holding it) and loads no DLL (the loader lock) (Codex) */
+static HANDLE crash_log_h = INVALID_HANDLE_VALUE;
+static minidump_fn crash_md;
+static const char *crash_log_name = "the log";
+static void crash_log(const char *fmt, ...) {
+    char b[512]; va_list ap; va_start(ap, fmt); int n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    if (n < 0) return; if (n >= (int)sizeof b) n = (int)sizeof b - 1;
+    DWORD w; if (crash_log_h != INVALID_HANDLE_VALUE) WriteFile(crash_log_h, b, (DWORD)n, &w, NULL);
+}
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep);
+static void crash_install(int log_is_file) {
+    crash_log_h = (HANDLE)(intptr_t)_get_osfhandle(_fileno(stderr));
+    if (log_is_file) crash_log_name = "wrc.log";
+    HMODULE dh = LoadLibraryA("dbghelp.dll");
+    crash_md = dh ? (minidump_fn)(void *)GetProcAddress(dh, "MiniDumpWriteDump") : NULL;
+    SetUnhandledExceptionFilter(crash_filter);
+}
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) { Sleep(INFINITE); }   /* a second thread crashing meanwhile waits */
-    char exe[MAX_PATH] = "", cwd[MAX_PATH] = "";
-    GetModuleFileNameA(NULL, exe, sizeof exe); GetCurrentDirectoryA(sizeof cwd, cwd);
+    char cwd[MAX_PATH] = "";
+    GetCurrentDirectoryA(sizeof cwd, cwd);
     HMODULE base = GetModuleHandleA(NULL);
     u64 at = (u64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress;
-    LOG("CRASH: exception %08lx at %p (exe+%llx) on thread %lu, frame %llu, EE ra %08x pc-ish %08x\n",
+    crash_log("CRASH: exception %08lx at %p (exe+%llx) on thread %lu, frame %llu, EE ra %08x pc-ish %08x\n",
         ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
         (unsigned long long)(at - (u64)(uintptr_t)base), GetCurrentThreadId(), (unsigned long long)g_frame, GW(31), GW(31) - 8);
-    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
-        LOG("CRASH: %s address %p\n", ep->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+        ULONG_PTR kind = ep->ExceptionRecord->ExceptionInformation[0];
+        crash_log("CRASH: %s address %p\n", kind == 0 ? "reading" : kind == 1 ? "writing" : kind == 8 ? "executing" : "accessing",
+                  (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+    }
     int dumped = 0;
-    HMODULE dh = LoadLibraryA("dbghelp.dll");
-    minidump_fn md = dh ? (minidump_fn)(void *)GetProcAddress(dh, "MiniDumpWriteDump") : NULL;
+    minidump_fn md = crash_md;
     if (md) {
         HANDLE f = CreateFileA("wrc_crash.dmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (f != INVALID_HANDLE_VALUE) {
@@ -62,18 +84,16 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
             CloseHandle(f);
         }
     }
-    LOG("CRASH: %s\n", dumped ? "minidump written to wrc_crash.dmp" : "no minidump (dbghelp.dll missing or failed)");
-    fflush(stderr);
+    crash_log("CRASH: %s\n", dumped ? "minidump written to wrc_crash.dmp" : "no minidump (dbghelp.dll missing or failed)");
     if (show_window) {
         char msg[1400];
         snprintf(msg, sizeof msg, "WRC stopped because of an error (exception %08lx at exe+%llx, frame %llu).\n\n"
-                 "Please report it with these files from %s:\n  wrc.log\n%s\n"
+                 "Please report it with these files from %s:\n  %s\n%s\n"
                  "(Your memory card files are not affected.)",
                  ep->ExceptionRecord->ExceptionCode, (unsigned long long)(at - (u64)(uintptr_t)base), (unsigned long long)g_frame,
-                 cwd, dumped ? "  wrc_crash.dmp" : "  (no crash dump could be written)");
+                 cwd, crash_log_name, dumped ? "  wrc_crash.dmp" : "  (no crash dump could be written)");
         MessageBoxA(NULL, msg, "WRC: crash", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     }
-    (void)exe;
     return EXCEPTION_EXECUTE_HANDLER;   /* end the process (exit code = the exception code) */
 }
 void crash_test_check(void) {   /* kernel.c, each vblank */
@@ -244,8 +264,23 @@ int ee_hook(u32 a) {
            breaks the indirect runs; every frame gave 82 gaps, every 4 frames 7 (Monaco,
            sun in view, real time, 2026-12-04) */
         static int every = -1; if (every < 0) { const char *e = getenv("FLARE_EVERY"); every = e ? atoi(e) : 4; if (every < 1) every = 1; }
+        /* the budget (one refresh per `every` frames) goes to the row queried within the
+           last `every` frames that was refreshed longest ago, so with several rows per
+           frame the first one does not take every refresh (Codex) */
         static u64 last_req;
-        if (have != 2 || g_frame - last_req >= (u64)every) { void gst_rowread(u32, u32, u32); gst_rowread(bitblt, x0, y); last_req = g_frame; }
+        static struct { u32 bitblt, x0, y; u64 queried, refreshed; } fr[16]; static int fr_next;
+        int me = -1;
+        for (int i = 0; i < 16; i++) if (fr[i].queried && fr[i].bitblt == bitblt && fr[i].x0 == x0 && fr[i].y == y) me = i;
+        if (me < 0) { me = fr_next; fr_next = (fr_next + 1) & 15; fr[me].bitblt = bitblt; fr[me].x0 = x0; fr[me].y = y; fr[me].refreshed = 0; }
+        fr[me].queried = g_frame + 1;                         /* +1: 0 = empty slot */
+        int go = have != 2;
+        if (!go && g_frame - last_req >= (u64)every) {
+            int oldest = me;
+            for (int i = 0; i < 16; i++)
+                if (fr[i].queried && g_frame + 1 - fr[i].queried <= (u64)every && fr[i].refreshed < fr[oldest].refreshed) oldest = i;
+            go = oldest == me;
+        }
+        if (go) { void gst_rowread(u32, u32, u32); gst_rowread(bitblt, x0, y); last_req = g_frame; fr[me].refreshed = g_frame + 1; }
         if (!have) return 0;                                 /* the first query of a row: the exact, waiting path */
         for (int k = 0; k < 32; k++) mw32(0x70000230u + 4 * k, row[k]);
         GD(2) = (u64)(s64)(s32)row[x & 31];
@@ -321,11 +356,12 @@ int main(int argc, char **argv) {
     /* A normal launch (stderr is the console, e.g. the Play WRC shortcut with its
        window minimized) keeps the log in the disc folder: wrc.log for this run,
        wrc_prev.log for the one before. Test runs redirect stderr and are left alone. */
+    int log_is_file = 0;
     if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) == FILE_TYPE_CHAR) {
         MoveFileExA("wrc.log", "wrc_prev.log", MOVEFILE_REPLACE_EXISTING);
-        if (freopen("wrc.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+        if (freopen("wrc.log", "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); log_is_file = 1; }
     }
-    SetUnhandledExceptionFilter(crash_filter);   /* after the log moved to wrc.log */
+    crash_install(log_is_file);   /* after the log moved to wrc.log */
     config_load("wrc.ini");
     /* a scripted run (PAD_SCRIPT) ignores connected controllers: a resting or
        bumped pad would add input the script did not ask for */

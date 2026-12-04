@@ -459,7 +459,7 @@ static u64 submit(VkSemaphore wait, VkSemaphore signal) {
     QueryPerformanceCounter(&q1); if (g_frame > 6150) { n_sub_late++; t_sub_late += (u64)(q1.QuadPart - q0.QuadPart); }
     if (r != VK_SUCCESS) { static int n; if (n++ < 5) LOG("vk: submit failed (%d)\n", (int)r); }
     s->recording = 0; s->pending = last_submit_ok;   /* a failed submit leaves an unsignalled fence: nothing may wait on it */
-    if (!last_submit_ok) { slot_retire(s); vkDeviceWaitIdle(vkc.dev); }
+    if (!last_submit_ok) { void ab_mark_lost(u64); ab_mark_lost(s->serial); slot_retire(s); vkDeviceWaitIdle(vkc.dev); }
     u64 done = s->serial;
     cs = (cs + 1) % NSLOT;
     return done;
@@ -615,7 +615,11 @@ void vkd_read_down(dtex t, int s, int x, int y, int w, int h, int exact, u32 *ou
     record_read_down(t, s, x, y, w, h, rbb); finish();
     memcpy(out, rbmap, (size_t)w * h * 4);
 }
-static struct { void *owner; int k; VkBuffer b; VkDeviceMemory m; void *map; size_t size; u64 serial; int full; } ab[64];
+static struct { void *owner; int k; VkBuffer b; VkDeviceMemory m; void *map; size_t size; u64 serial; int full, lost; } ab[64];
+/* the copies recorded under a submit that failed never ran: their buffers hold
+   old bytes, which must not be handed out as the new read (Codex) */
+void ab_mark_lost(u64 serial) { for (int i = 0; i < 64; i++) if (ab[i].full && ab[i].serial == serial) ab[i].lost = 1; }
+int vkd_async_lost(void *owner, int k);
 static int ab_find(void *owner, int k, int make) {
     for (int i = 0; i < 64; i++) if (ab[i].owner == owner && ab[i].k == k) return i;
     if (!make) return -1;
@@ -627,13 +631,14 @@ void vkd_read_down_async(dtex t, int s, int x, int y, int w, int h, void *owner,
     if (ab[i].full && ab[i].serial > serial_done) wait_serial(ab[i].serial);   /* still being written: let it land */
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return;
     record_read_down(t, s, x, y, w, h, ab[i].b);
-    ab[i].serial = slot[cs].serial; ab[i].full = 1;
+    ab[i].serial = slot[cs].serial; ab[i].full = 1; ab[i].lost = 0;
 }
 const u32 *vkd_async_map(void *owner, int k) {
     int i = ab_find(owner, k, 0); if (i < 0 || !ab[i].full) return NULL;
     wait_serial(ab[i].serial);
-    return ab[i].map;
+    return ab[i].lost ? NULL : ab[i].map;
 }
+int vkd_async_lost(void *owner, int k) { int i = ab_find(owner, k, 0); return i >= 0 && ab[i].full && ab[i].lost; }
 void vkd_async_unmap(void *owner, int k) { (void)owner; (void)k; }
 void vkd_async_free(void *owner) {
     for (int i = 0; i < 64; i++) if (ab[i].owner == owner) {
@@ -650,7 +655,7 @@ int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k)
     if (ab[i].full && ab[i].serial > serial_done) return 0;
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return 0;
     copy_to_buffer(z, x, y, w, h, ab[i].b);
-    ab[i].serial = slot[cs].serial; ab[i].full = 1;
+    ab[i].serial = slot[cs].serial; ab[i].full = 1; ab[i].lost = 0;
     return 1;
 }
 /* the data if it has landed, else NULL; never waits. Slots retire in serial order
@@ -663,7 +668,7 @@ const void *vkd_async_peek(void *owner, int k) {
         if (!lo || vkGetFenceStatus(vkc.dev, lo->fence) != VK_SUCCESS) return NULL;
         slot_retire(lo);
     }
-    return ab[i].map;
+    return ab[i].lost ? NULL : ab[i].map;
 }
 void vkd_async_release(void *owner, int k) { int i = ab_find(owner, k, 0); if (i >= 0) ab[i].full = 0; }
 void vkd_read_depth(dtex c, dtex z, int x, int y, int w, int h, float *out) {
