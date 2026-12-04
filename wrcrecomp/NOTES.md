@@ -792,3 +792,15 @@ new barriers cost.
   with the sun in view: real-time drops (loop-plan item 0). New exit line
   "hw: GS drains: N in CSR spins, N FINISH answered early, N read-backs".
 - Throttle-only scripted driving cannot finish a stage (wedged at a fence).
+
+## Loop pass 4: lens-flare query without GS drains (2026-12-04)
+- fn 0x1618e0 (sun occlusion: reads a 32x1 row of the Z32 buffer, returns
+  one pixel) is a HOOKS entry. main.c answers from rowcache.c (same row, or
+  the nearest within 8 lines / 64 px) and queues C_ROWREAD (gsthread.c ->
+  gs.c gs_rowread on the GS stage, in order with draws), at most once per
+  FLARE_EVERY (4) frames per cached row. First-time rows use the game's
+  waiting path. FLARE_ASYNC=0 turns the hook off.
+- Real time, Monaco SS1 wedged facing the sun: 204 frames over 17 ms
+  (2066), 31 gaps (114), 6 underruns (64). Still synchronous on the GS
+  stage (gsgl_sync_z waits for the GPU); an async depth read would remove
+  the rest.

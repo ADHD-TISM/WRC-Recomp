@@ -307,6 +307,24 @@ static void local_to_host(void) {
     l2h_len = (u32)(o - l2h_buf); l2h_pos = 0;
     if (g_log_gs) LOG("gs: local->host %ux%u at %u,%u bp %x bw %u psm %x (%u bytes)\n", w, h, ssx, ssy, sbp, sbw, spsm, l2h_len);
 }
+/* ---- row cache for the lens-flare query (main.c ee_hook 0x1618e0) ------------------------
+ * The game reads back a 32x1 row of a 32-bit buffer (the sun's depth, it seems) and
+ * waits for the GS each time: two full drains per query, with the sun in view about
+ * every second frame (real-time drops, docs/loop-plan.md item 0). The hook answers from
+ * the last row read here and queues a new read (gst_rowread); this runs on the GS
+ * stage in order with the draws, so the answer is the same data one query late. */
+void rowcache_put(u32 bitblt, u32 x0, u32 y, const u32 *row);   /* rowcache.c */
+void gs_rowread(u32 bitblt, u32 x0, u32 y) {   /* GS stage */
+    u32 sbp = bitblt & 0x3fff, sbw = (bitblt >> 16) & 63, spsm = (bitblt >> 24) & 63;
+    if (spsm != PSMCT32 && spsm != PSMZ32) return;
+    u32 b0, b1; gs_rect_blocks(spsm, sbp, sbw, x0, y, 32, 1, &b0, &b1);
+    { extern const char *g_dl_why; g_dl_why = "row read (flare)"; }
+    gsgl_sync_vram_exact(b0, b1); gsgl_sync_z(sbp, sbw, spsm, x0, y, 32, 1);
+    u32 row[33];
+    gs_read_row(spsm, sbp, sbw, x0, y & 2047, 32, row);
+    rowcache_put(bitblt, x0, y, row);
+}
+
 /* the next n bytes of the pending read-back (zeros past its end); call after gst_sync */
 void gs_readback(u8 *dst, u32 n) {
     u32 have = l2h_len - l2h_pos; if (have > n) have = n;

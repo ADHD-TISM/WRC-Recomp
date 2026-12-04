@@ -469,7 +469,8 @@ def cond(i):
 # functions that start with a call to the runtime's ee_hook(addr) (runtime/main.c),
 # which may adjust their arguments or run the body itself (a nonzero return skips it):
 # 0x11dfd0 camera aspect setter, 0x101068 view frustum builder (both widescreen)
-HOOKS = {0x0015abf0}   # main.c ee_hook: game fatal error (logs the message)
+HOOKS = {0x0015abf0,   # main.c ee_hook: game fatal error (logs the message)
+         0x001618e0}   # main.c ee_hook: the lens-flare pixel query (answered from a row cache)
 
 def callexpr(t, entries):
     if t in entries: return f'f_{t:08x}();'

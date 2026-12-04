@@ -134,6 +134,7 @@ void ee_bb(u32 a) {
     LOG("bb %08x v0 %08x v1 %08x a0 %08x a1 %08x s0 %08x s1 %08x sp %08x\n", a, GW(2), GW(3), GW(4), GW(5), GW(16), GW(17), GW(29));
 }
 
+int gs_rowcache_get(u32 bitblt, u32 x0, u32 y, u32 out[32]);
 int ee_hook(u32 a) {
     if (a == 0x0015abf0u) {   /* the game's fatal error: printf-style message, then an endless error screen */
         char msg[160]; u32 p = GW(4); int k = 0;
@@ -141,6 +142,28 @@ int ee_hook(u32 a) {
         msg[k] = 0;
         LOG("game fatal error at frame %llu: \"%s\" a1 %08x a2 %08x ra %08x\n", (unsigned long long)g_frame, msg, GW(5), GW(6), GW(31));
         return 0;
+    }
+    if (a == 0x001618e0u) {   /* lens-flare pixel query (x a1, y a2): see gs.c "row cache" */
+        static int on = -1; if (on < 0) { const char *e = getenv("FLARE_ASYNC"); on = !(e && *e == '0'); }
+        extern int g_gs_mt;
+        if (!on || !g_gs_mt) return 0;
+        if (!mr8(GW(28) - 31236)) return 0;                 /* the packet header is not built yet: the game's path */
+        u32 bitblt = mr32(0x700001e0u), psm = (bitblt >> 24) & 63;
+        if (psm != 0x00 && psm != 0x30) return 0;            /* 32-bit colour or Z only (8 qw = 32 pixels) */
+        u32 x = GW(5), x0 = x & 0x7e0, y = GW(6) & 0x7ff;
+        u32 row[32];
+        int have = gs_rowcache_get(bitblt, x0, y, row);
+        /* the next answer: a read on the GS stage. Each one waits for the GPU there (a
+           synchronous download, ~8 ms), so at most one every FLARE_EVERY frames (default
+           4) once a row is cached: the glare then follows the sun up to 4 frames late */
+        static int every = -1; if (every < 0) { const char *e = getenv("FLARE_EVERY"); every = e ? atoi(e) : 4; if (every < 1) every = 1; }
+        static u64 last_req;
+        if (have != 2 || g_frame - last_req >= (u64)every) { void gst_rowread(u32, u32, u32); gst_rowread(bitblt, x0, y); last_req = g_frame; }
+        if (!have) return 0;                                 /* the first query of a row: the exact, waiting path */
+        for (int k = 0; k < 32; k++) mw32(0x70000230u + 4 * k, row[k]);
+        GD(2) = (u64)(s64)(s32)row[x & 31];
+        { static u64 n; if (++n == 1) LOG("flare: answering the pixel query from the row cache (buffer psm %02x; FLARE_ASYNC=0: wait as the game does)\n", psm); }
+        return 1;
     }
     LOG("hook %08x: a0 %08x a1 %08x a2 %08x a3 %08x ra %08x\n", a, GW(4), GW(5), GW(6), GW(7), GW(31));
     return 0;

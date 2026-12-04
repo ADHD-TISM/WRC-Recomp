@@ -27,7 +27,8 @@ int g_gs_mt;
 __thread int g_on_vu_stage;       /* gs.c gif_transfer: on the VU stage of a split, forward instead */
 static int split;
 
-enum { C_VIF1 = 1, C_GIF, C_VU1, C_VIF1_RESET, C_VIF1_REG, C_PRESENT, C_WRAP };
+enum { C_VIF1 = 1, C_GIF, C_VU1, C_VIF1_RESET, C_VIF1_REG, C_PRESENT, C_WRAP, C_ROWREAD };
+void gs_rowread(u32 bitblt, u32 x0, u32 y);
 typedef struct { u32 type, len, a, b; } cmd_t;        /* len = payload bytes after the header */
 
 #define QSIZE (64u << 20)
@@ -241,6 +242,8 @@ int gst_finish_reached(int path) {
 void gst_vu1_start(u32 pc) { put(C_VU1, pc, 0, 0, 0); }
 void gst_vif1_reset(void) { put(C_VIF1_RESET, 0, 0, 0, 0); }
 void gst_vif1_reg(u32 off, u32 val) { put(C_VIF1_REG, off, val, 0, 0); }
+/* a 32x1 row read for the flare row cache (gs.c), in order with the draws */
+void gst_rowread(u32 bitblt, u32 x0, u32 y) { put(C_ROWREAD, bitblt, (y << 16) | (x0 & 0xffff), 0, 0); }
 
 int gst_busy(void) { return g_gs_mt && (ld(&r1.tail) != r1.head || (split && ld(&r2.tail) != ld(&r2.head))); }
 
@@ -326,6 +329,7 @@ static DWORD WINAPI vu_stage(void *arg) {
         case C_VIF1_RESET: vif1_worker_reset(); break;
         case C_VIF1_REG: vif1_worker_reg(c.a, c.b); break;
         case C_PRESENT: if (split) ring_put(&r2, C_PRESENT, c.a, c.b, data, c.len); else { do_present(&c, data); k = 3; } break;
+        case C_ROWREAD: if (split) ring_put(&r2, C_ROWREAD, c.a, c.b, 0, 0); else gs_rowread(c.a, c.b & 0xffff, c.b >> 16); break;
         default: LOG("gst: bad command %u at %llu\n", c.type, (unsigned long long)r1.tail); exit(6);
         }
         if (g_ft_on) ft_add(k, k0);
@@ -348,6 +352,7 @@ static DWORD WINAPI gs_stage(void *arg) {
         case C_WRAP: break;
         case C_GIF: gif_transfer(data, c.len / 16, (int)c.b); k = 1; break;
         case C_PRESENT: do_present(&c, data); k = 3; break;
+        case C_ROWREAD: gs_rowread(c.a, c.b & 0xffff, c.b >> 16); break;
         default: LOG("gst: bad GS-stage command %u at %llu\n", c.type, (unsigned long long)r2.tail); exit(6);
         }
         if (g_ft_on) ft_add(k, k0);

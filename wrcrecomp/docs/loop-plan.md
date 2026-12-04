@@ -57,7 +57,7 @@ or full screen on Vulkan:
   pushes.
 
 ## Queue (top = next)
-0. **Lens-flare read-back stalls (found pass 3, real-time drops).** The
+0. **Lens-flare read-back stalls** (pass 4, mostly fixed: see the Log. Left: an async depth read on the GS stage instead of the synchronous one, which waits ~8 ms per read, and the 89 first-row misses that still drain.) (Found pass 3, real-time drops.) The
    game's fn 0x1618e0 sends a GIF packet that reads back a 32x1 row of GS
    memory (BITBLTBUF from 0x223cd0/0x223cc0/0x223cd8, TRXPOS x&~31,y,
    TRXREG, FINISH, TRXDIR 1). It spins on CSR.FINISH (ra 0x161a64), reads
@@ -141,3 +141,15 @@ or full screen on Vulkan:
   (Codex remark: a 30-count jump at the deadzone edge; Codex then hit its
   usage limit until 4:24 PM, failure 1 of 2). Added the "hw: GS drains"
   counters.
+- 2026-12-04, pass 4 (item 0): the flare query fn 0x1618e0 is hooked
+  (recomp_ee.py HOOKS, main.c ee_hook). It answers from a row cache
+  (rowcache.c), a neighbour within 8 lines and 64 px on a miss. GS-stage
+  row reads (C_ROWREAD, gs.c gs_rowread) are throttled to 1 per 4 frames
+  (FLARE_EVERY). FLARE_ASYNC=0 restores the game's waiting path. The buffer
+  is Z32.
+  - Real time at the Monaco fence: frames over 17 ms 2066 -> 204, gaps
+    114 -> 31, underruns 64 -> 6, EE work 12.05 -> 3.28 ms.
+  - Shots: reference 17/17 identical; the fence run has 1 of 23 with a
+    slightly brighter glare.
+  - Codex review DEFERRED: usage limit until 4:24 PM (passes 3 and 4 are
+    reviewed together after it).
