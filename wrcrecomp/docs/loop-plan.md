@@ -102,7 +102,7 @@ or full screen on Vulkan:
    with DATE, whether it looks wrong, and implement it (it needs the
    destination alpha in the shader).
 6. **Widescreen in 3D** (DONE pass 7: the game's own anamorphic option is synced with wrc.ini / our menu through the settings block, *(0x22dd84)+0x28; the 16:9 presentation follows it. Not checked by hand: a window view, and whether a mid-race toggle applies at once or only next race.) (the game has its own Options > Graphics > widescreen setting: check it first; it may only need the right 16:9 presentation) (status P0 #5: no 3D hook yet).
-7. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
+7. **Crash handling** (DONE pass 8: the unhandled-exception filter logs the exception, exe offset, frame and EE ra; writes wrc_crash.dmp; a window run shows the paths. CRASH_TEST=<frame> to check. Not checked by hand: the dialog in a window run.) (P0 #15): a crash dialog, a minidump, and the log
    path shown.
 8. **Long play stability**: a 30-minute real-time run on a stage loop
    with the slow-frame report; memory growth, IOP heap, and Vulkan
@@ -168,3 +168,8 @@ or full screen on Vulkan:
   - a later change in the game's options is taken over;
   - ws_active() follows the game, which drives the 16:9 present.
   Reference shots identical. Codex review DEFERRED (limit).
+- 2026-12-04, pass 8 (item 7): crash handler (main.c crash_filter): log
+  lines, wrc_crash.dmp through dbghelp (MINIDUMP_EXCEPTION_INFORMATION is
+  pack(4)), a message box in window runs. Forced crash: dump 123 KB, log
+  complete. The missing-code dialog now names wrcrecomp. Reference shots
+  identical. Codex review DEFERRED (limit).

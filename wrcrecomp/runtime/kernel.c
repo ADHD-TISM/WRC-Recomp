@@ -251,6 +251,7 @@ void ee_event(void) {
         spu2_update();
         { void vu1_code_watch(void); vu1_code_watch(); }
         { void ws_sync(void); ws_sync(); }   /* the game's widescreen option (main.c) */
+        { void crash_test_check(void); crash_test_check(); }
         /* wait for the frame's deadline first, then present: the screen then gets
          * frames at even intervals however long the frame's work took (presenting
          * before the wait gave ~4 ms jitter on movie frames that decode a picture,

@@ -23,10 +23,62 @@ static void missing_code(u32 addr, const char *what) {
         GetCurrentDirectoryA(sizeof cwd, cwd);
         snprintf(msg, sizeof msg, "The game %s %08x, which was not recompiled, and has to stop.\n\n"
                  "The address was added to %s\\missing_entries.txt. Please report it. (Developers: add it "
-                 "to mhrecomp\\extra_ee.txt and build again; the game then gets past this point.)", what, addr, cwd);
+                 "to wrcrecomp\\extra_ee.txt and build again; the game then gets past this point.)", what, addr, cwd);
         MessageBoxA(NULL, msg, "WRC: missing code", MB_OK | MB_ICONERROR);
     }
     exit(3);
+}
+
+/* ---- crashes --------------------------------------------------------------------------
+ * An unhandled exception (any thread) is logged with where it happened, a minidump
+ * goes to wrc_crash.dmp in the disc folder (dbghelp.dll, loaded only then), and a
+ * window run says so in a message box with both paths. CRASH_TEST=<frame> raises an
+ * access violation at that frame (to check this path). */
+typedef BOOL (WINAPI *minidump_fn)(HANDLE, DWORD, HANDLE, int, void *, void *, void *);
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
+    static volatile LONG once;
+    if (InterlockedExchange(&once, 1)) { Sleep(INFINITE); }   /* a second thread crashing meanwhile waits */
+    char exe[MAX_PATH] = "", cwd[MAX_PATH] = "";
+    GetModuleFileNameA(NULL, exe, sizeof exe); GetCurrentDirectoryA(sizeof cwd, cwd);
+    HMODULE base = GetModuleHandleA(NULL);
+    u64 at = (u64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress;
+    LOG("CRASH: exception %08lx at %p (exe+%llx) on thread %lu, frame %llu, EE ra %08x pc-ish %08x\n",
+        ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
+        (unsigned long long)(at - (u64)(uintptr_t)base), GetCurrentThreadId(), (unsigned long long)g_frame, GW(31), GW(31) - 8);
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
+        LOG("CRASH: %s address %p\n", ep->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+    int dumped = 0;
+    HMODULE dh = LoadLibraryA("dbghelp.dll");
+    minidump_fn md = dh ? (minidump_fn)(void *)GetProcAddress(dh, "MiniDumpWriteDump") : NULL;
+    if (md) {
+        HANDLE f = CreateFileA("wrc_crash.dmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            /* MINIDUMP_EXCEPTION_INFORMATION is packed to 4 (dbghelp.h): the pointer sits at offset 4 */
+#pragma pack(push, 4)
+            struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } mei = { GetCurrentThreadId(), ep, FALSE };
+#pragma pack(pop)
+            /* MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory: small, with the stacks */
+            dumped = md(GetCurrentProcess(), GetCurrentProcessId(), f, 0x1000 | 0x40, &mei, NULL, NULL) != 0;
+            CloseHandle(f);
+        }
+    }
+    LOG("CRASH: %s\n", dumped ? "minidump written to wrc_crash.dmp" : "no minidump (dbghelp.dll missing or failed)");
+    fflush(stderr);
+    if (show_window) {
+        char msg[1400];
+        snprintf(msg, sizeof msg, "WRC stopped because of an error (exception %08lx at exe+%llx, frame %llu).\n\n"
+                 "Please report it with these files from %s:\n  wrc.log\n%s\n"
+                 "(Your memory card files are not affected.)",
+                 ep->ExceptionRecord->ExceptionCode, (unsigned long long)(at - (u64)(uintptr_t)base), (unsigned long long)g_frame,
+                 cwd, dumped ? "  wrc_crash.dmp" : "  (no crash dump could be written)");
+        MessageBoxA(NULL, msg, "WRC: crash", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+    (void)exe;
+    return EXCEPTION_EXECUTE_HANDLER;   /* end the process (exit code = the exception code) */
+}
+void crash_test_check(void) {   /* kernel.c, each vblank */
+    static long long at = -2; if (at == -2) { const char *e = getenv("CRASH_TEST"); at = e ? atoll(e) : -1; }
+    if (at >= 0 && (long long)g_frame == at) { LOG("CRASH_TEST: raising an access violation\n"); *(volatile int *)(uintptr_t)8 = 1; }
 }
 
 ee_fn ee_lookup(u32 addr) {
@@ -270,6 +322,7 @@ int main(int argc, char **argv) {
         MoveFileExA("wrc.log", "wrc_prev.log", MOVEFILE_REPLACE_EXISTING);
         if (freopen("wrc.log", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
     }
+    SetUnhandledExceptionFilter(crash_filter);   /* after the log moved to wrc.log */
     config_load("wrc.ini");
     /* a scripted run (PAD_SCRIPT) ignores connected controllers: a resting or
        bumped pad would add input the script did not ask for */
