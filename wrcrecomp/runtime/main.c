@@ -121,11 +121,43 @@ static void trace_dump(void) {}
 #endif
 
 /* entry hooks: tools/recomp_ee.py emits ee_hook(addr) at the start of the
- * functions in its HOOKS set, so the runtime can look at or adjust arguments.
- * No game hooks yet (widescreen will go here); a hooked function logs its
- * arguments, which is the debug use: add the address to HOOKS and regenerate. */
+ * functions in its HOOKS set, so the runtime can look at or adjust arguments
+ * (ee_hook below); an unknown hooked function logs its arguments (debug). */
 volatile int g_ws_active = -1;
 int ws_active(void) { return g_ws_active < 0 ? g_cfg.widescreen : g_ws_active; }
+
+/* Widescreen: WRC has its own option (Options > Graphics > widescreen). With it on,
+ * the game draws anamorphic 16:9 into its 4:3 frame; a 16:9 presentation then shows
+ * the right shapes. The settings block (header 0x01000098, as in SETTINGS.DAT) is
+ * pointed to by the global at 0x22dd84; the widescreen word is at +0x28 (found by an
+ * EE RAM diff with the option off and on, 2026-12-04). Called each vblank (kernel.c):
+ * a change of wrc.ini / our menu's setting is written into the game; a change made in
+ * the game's own menu is taken over by our setting; the picture follows the game. */
+void ws_sync(void) {
+    static int last_cfg = -1, last_game = -1;
+    u32 p = mr32(0x0022dd84u);
+    if (p < 0x00100000u || p > 0x01ffff00u || (p & 3) || mr32(p) != 0x01000098u) { g_ws_active = -1; return; }   /* not loaded yet */
+    int game = mr32(p + 0x28) & 1;
+    static u64 first_valid; if (!first_valid) first_valid = g_frame ? g_frame : 1;
+    if (last_cfg < 0) last_cfg = g_cfg.widescreen;
+    if (g_cfg.widescreen != last_cfg) {                       /* changed on our side (menu, ini): tell the game */
+        mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
+        LOG("ws: widescreen %s (written to the game's setting)\n", game ? "on" : "off");
+    } else if (last_game >= 0 && game != last_game && g_frame - first_valid < 600) {
+        /* the boot loads SETTINGS.DAT from the card ~40 frames after the block appears; the
+           game's options cannot be reached that early (unskippable logos): keep wrc.ini's */
+        mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
+        LOG("ws: the card's settings load changed widescreen; kept %s from wrc.ini (frame %llu)\n", game ? "on" : "off", (unsigned long long)g_frame);
+    } else if (last_game >= 0 && game != last_game) {         /* changed in the game's own options */
+        g_cfg.widescreen = game;
+        LOG("ws: widescreen %s (from the game's options) at frame %llu\n", game ? "on" : "off", (unsigned long long)g_frame);
+    } else if (last_game < 0 && game != (g_cfg.widescreen != 0)) {   /* first sight: our setting wins */
+        mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
+        LOG("ws: widescreen %s at start (from wrc.ini) at frame %llu\n", game ? "on" : "off", (unsigned long long)g_frame);
+    }
+    last_cfg = g_cfg.widescreen; last_game = game;
+    g_ws_active = game;
+}
 
 /* debug: tools/recomp_ee.py --bbtrace ADDR logs every basic block of a function */
 void ee_bb(u32 a) {

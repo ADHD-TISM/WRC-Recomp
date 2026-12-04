@@ -101,7 +101,7 @@ or full screen on Vulkan:
    supported" is logged in every run, the menus included. Find what draws
    with DATE, whether it looks wrong, and implement it (it needs the
    destination alpha in the shader).
-6. **Widescreen in 3D** (the game has its own Options > Graphics > widescreen setting: check it first; it may only need the right 16:9 presentation) (status P0 #5: no 3D hook yet).
+6. **Widescreen in 3D** (DONE pass 7: the game's own anamorphic option is synced with wrc.ini / our menu through the settings block, *(0x22dd84)+0x28; the 16:9 presentation follows it. Not checked by hand: a window view, and whether a mid-race toggle applies at once or only next race.) (the game has its own Options > Graphics > widescreen setting: check it first; it may only need the right 16:9 presentation) (status P0 #5: no 3D hook yet).
 7. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
    path shown.
 8. **Long play stability**: a 30-minute real-time run on a stage loop
@@ -159,3 +159,12 @@ or full screen on Vulkan:
 - 2026-12-04, pass 6 (item 4): Options, Memory card, Extras (replays list,
   high scores, movies) render and work; the movie sound is clean. No code
   change. Next: widescreen (the game has a native option).
+- 2026-12-04, pass 7 (item 6): widescreen. WRC's own option draws
+  anamorphic 16:9 (seen: narrower car, wider view). main.c ws_sync (each
+  vblank) syncs it with g_cfg.widescreen:
+  - our change is written into the game;
+  - the card's SETTINGS.DAT load in the first 600 frames is overridden by
+    wrc.ini;
+  - a later change in the game's options is taken over;
+  - ws_active() follows the game, which drives the 16:9 present.
+  Reference shots identical. Codex review DEFERRED (limit).

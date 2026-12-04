@@ -804,3 +804,13 @@ new barriers cost.
   (2066), 31 gaps (114), 6 underruns (64). Still synchronous on the GS
   stage (gsgl_sync_z waits for the GPU); an async depth read would remove
   the rest.
+
+## Loop pass 7: widescreen through the game's own option (2026-12-04)
+- WRC has Options > Graphics > widescreen: anamorphic 16:9 in the 4:3 frame.
+  Settings block in RAM: header 0x01000098 (as SETTINGS.DAT), pointer at
+  global 0x22dd84; graphics words at +0x14 (map, dials, splits, arrows,
+  splitscreen), widescreen at +0x28. Found by an EE_DUMP diff.
+- main.c ws_sync (kernel.c, every vblank) keeps it and g_cfg.widescreen in
+  step. The card load at ~frame 176 (40 frames after the block appears)
+  would flip it back, so game-side changes in the first 600 frames are
+  undone. The present aspect (ws_active) follows the game.
