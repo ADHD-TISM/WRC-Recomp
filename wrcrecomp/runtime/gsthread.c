@@ -70,11 +70,22 @@ static inline void st(volatile u64 *p, u64 v) { __atomic_store_n(p, v, __ATOMIC_
 static void ring_wake(ring_t *r) {
     if (__atomic_load_n(&r->consumer_sleeping, __ATOMIC_ACQUIRE)) SetEvent(r->ev_work);
 }
+/* the thread that owns the game window (gs_gl.c sets it). A Vulkan driver may
+ * SendMessage to the window from the graphics thread (swapchain work on a
+ * resize, full screen or exit); if the window thread is blocked here waiting
+ * for that same graphics thread, neither moves (Codex). So while the window
+ * thread waits, it serves messages SENT to it, and only those: posted input
+ * stays queued for the normal pump. */
+volatile DWORD g_wnd_thread;
 /* the producer waits for the consumer (room, frames, drain): 1 ms timeout, so a missed wake costs 1 ms at most */
 static void ring_wait_space(ring_t *r) {
     ring_wake(r);
     __atomic_store_n(&r->producer_waiting, 1, __ATOMIC_SEQ_CST);
-    WaitForSingleObject(r->ev_space, 1);   /* a wake missed between the caller's check and here costs 1 ms */
+    if (g_wnd_thread && GetCurrentThreadId() == g_wnd_thread) {
+        if (MsgWaitForMultipleObjectsEx(1, &r->ev_space, 1, QS_SENDMESSAGE, 0) == WAIT_OBJECT_0 + 1) {
+            MSG m; PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);   /* delivers the sent messages */
+        }
+    } else WaitForSingleObject(r->ev_space, 1);   /* a wake missed between the caller's check and here costs 1 ms */
     __atomic_store_n(&r->producer_waiting, 0, __ATOMIC_RELEASE);
 }
 static void ring_signal_space(ring_t *r) {

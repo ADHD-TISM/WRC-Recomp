@@ -696,8 +696,7 @@ new barriers cost.
   slot; drift count is net source-minus-played frames; 64-bit interpolation.
 - Not fixed: skip_intro never works in WRC (the MH2 .PSS names are not on
   this disc; WRC movies live inside DVD.DAT and are read through EVO_OPT4,
-  not the cdvd stream hook). Possible deadlock if a driver sends messages to
-  the window thread while the EE waits in gst_sync (unverified, Codex).
+  not the cdvd stream hook).
   Present rectangle can lag a shrink by one frame (Codex, minor).
 - Second Codex round, fixed: DeleteThread on a live thread ends it (EVO_OPT4
   clip stop deletes its sleeping refill worker; heap in use at the clip load
@@ -717,3 +716,17 @@ new barriers cost.
   menu bitmap is retried. Checked: MENU_TEST open/move/resume in a window,
   route shots identical. NOT checked: the pad paths by hand (need a real
   controller), and Codex did not review these (usage limit).
+
+## Window thread serves sent messages while it waits (2026-12-04)
+- The EE thread owns the window. Its GS-queue waits (gst_sync, a full
+  queue, the 2-frames-in-flight limit) used WaitForSingleObject, which
+  does not deliver messages sent from other threads: a driver that
+  SendMessages the window from the graphics thread (swapchain work) would
+  deadlock both. ring_wait_space now uses MsgWaitForMultipleObjectsEx
+  (QS_SENDMESSAGE) + PeekMessage(PM_QS_SENDMESSAGE) on the window thread
+  (g_wnd_thread): sent messages only, posted input stays queued.
+- Test: 12 external SetWindowPos resizes + WM_CLOSE during play
+  (scratch resize_test.ps1): each returns in ~40 ms, exit in 180 ms, no
+  slow frames. The old exe did not hang on this AMD driver either (the
+  fix is for other drivers), but it showed a 158 ms frame at 1954 where
+  the new one (pipeline warm-up) has none: the user's freeze spot.

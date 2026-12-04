@@ -1984,6 +1984,7 @@ int gsgl_init(int show_window, int scale) {
     wnd = CreateWindowA("wrcrecomp", "WRC: World Rally Championship", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
+    { extern volatile DWORD g_wnd_thread; g_wnd_thread = GetCurrentThreadId(); }   /* gsthread.c: its waits serve sent messages */
     if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);
     if (g_vkdev) {   /* Vulkan draws: no OpenGL at all */
         if (shown && !gsvk_attach(wnd)) LOG("vk: cannot present to the window\n");
