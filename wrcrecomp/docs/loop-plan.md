@@ -85,7 +85,7 @@ or full screen on Vulkan:
    - VU1 programs that are not recompiled ("jumped to ... not generated");
    - broken pictures, hangs, IOP heap failures.
    Record each country's route in NOTES.
-2. **Finish a stage.** (pass 3: throttle-only is not enough. The car
+2. **Finish a stage.** (Autopilot in progress: car and road found in RAM; see docs/handoff.md, item 2.) (pass 3: throttle-only is not enough. The car
    wedges against a fence at about 2:18 on Monaco SS1 and "return to
    track" never fires. It needs steering: an autopilot reading the car
    position and heading from EE RAM, or a hand test by the user.) Drive a stage to the finish with a scripted
@@ -185,3 +185,4 @@ or full screen on Vulkan:
   - Reference shots identical; the fence run has 1 of 23 with a slightly
     brighter glare.
   - Codex review DEFERRED (limit).
+- 2026-12-04: autopilot groundwork found (car matrix, road lines); handoff written to docs/handoff.md.

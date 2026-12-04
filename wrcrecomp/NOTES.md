@@ -818,3 +818,11 @@ new barriers cost.
   (gs_vk.c vkd_read_depth_async / vkd_async_peek / vkd_async_release, gs_gl.c
   gsgl_row_depth_async / _poll, gs.c zpend[4]). Real time, sun in view: 7 gaps,
   1 underrun, 0 frames over 50 ms. FLARE_EVERY stays 4 (1 was worse).
+
+## Autopilot groundwork (2026-12-04, unfinished; see docs/handoff.md)
+- Car world matrix: *(u32*)0x22e664 -> 4x4 (rows right/up/forward, pos at
+  +0x30); Y up, ~1 unit = 1 m. Car rotation also at global 0x22f340; chase
+  camera eye 0x22fb20, look-at 0x22fb40; physics body (mass 1450) in heap.
+- Road mesh: parallel longitudinal lines (vec4 points ~5 units apart, ~1006
+  points, ~5100 units per line for Monaco SS1), 0x3f00 bytes apart in the
+  heap (0xf74980, 0xf78880, 0xf7c780, 0xf80680 at frame 4600).
