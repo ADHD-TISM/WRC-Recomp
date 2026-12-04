@@ -745,3 +745,8 @@ new barriers cost.
   logs one line (20 max): "frames: slow frame N: X ms (waiting for
   graphics, disc reads, Vulkan pipeline builds, other)". Example (turbo
   stage load): 44.2 ms, 42.6 waiting for graphics.
+- Present rectangle (2026-12-04): vkd_present scales the picture to the
+  swapchain extent when the window changed size after the caller read it,
+  and clamps it (Codex). Resize test clean.
+- Codex review request for all of 2026-12-04: docs/codex-review-2026-12-04.md
+  (parts 5-7 not reviewed yet: Codex usage limit).

@@ -1125,6 +1125,18 @@ static int no_area(void) { static int v = -1; if (v < 0) v = getenv("GS_PRESENT_
 void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int smooth, int repeat, dtex menu, const float *mrect) {
     if (!surf || cw <= 0 || ch <= 0) { submit(0, 0); return; }
     if (!swap || sc_broken || (int)sext.width != cw || (int)sext.height != ch) { sc_broken = 0; vkDeviceWaitIdle(vkc.dev); if (!make_swapchain(cw, ch)) { submit(0, 0); return; } }
+    if ((int)sext.width != cw || (int)sext.height != ch) {
+        /* the window changed size after the caller read it (the swapchain follows the
+           surface): scale the picture to the images, so no blit or scissor leaves them (Codex) */
+        int sw = (int)sext.width, sh = (int)sext.height;
+        vx = (int)((long long)vx * sw / cw); vw = (int)((long long)vw * sw / cw);
+        vy = (int)((long long)vy * sh / ch); vh = (int)((long long)vh * sh / ch);
+        cw = sw; ch = sh;
+    }
+    if (vx < 0) { vw += vx; vx = 0; }
+    if (vy < 0) { vh += vy; vy = 0; }
+    if (vx + vw > cw) vw = cw - vx;
+    if (vy + vh > ch) vh = ch - vy;
     if (repeat < 1) repeat = 1;
     for (int rep = 0; rep < repeat; rep++) {
         uint32_t idx;
