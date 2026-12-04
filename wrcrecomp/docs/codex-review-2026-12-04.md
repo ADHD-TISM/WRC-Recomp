@@ -7,8 +7,8 @@ plainly if it is clean.
 
 **Where:** the repository root is
 `C:\Users\Destroyer\Downloads\Compressed\WRC - World Rally Championship (USA)`.
-The code is in `wrcrecomp/runtime/`. The range is `9345d49..HEAD`; the present-rectangle fix (part 7) is in the commit
-that adds this report. Compare with:
+The code is in `wrcrecomp/runtime/`. The range is `9345d49..HEAD`, including 986a215.
+Compare with:
 
     git diff 9345d49..HEAD -- wrcrecomp/runtime
 
@@ -116,7 +116,7 @@ limit.
   This AMD driver never sends such messages, so the deadlock itself was not
   reproduced.
 
-## 7. Skip intro, WRC_SET, slow-frame report, present rectangle (77e5086 and the commit that adds this report): NOT REVIEWED
+## 7. Skip intro, WRC_SET, slow-frame report, present rectangle (77e5086, 986a215): NOT REVIEWED
 - **Skip intro:**
   - `iop.c cd_read` marks reads of DVD.DAT sectors 187594–202475, the intro
     movie on SLUS-20419 v1.00, in `g_intro_read_frame` and `g_intro_reads`.
@@ -136,7 +136,7 @@ limit.
     `g_ee_gs_wait_ticks` (gsthread.c `ee_wait`), `g_cd_read_ticks` (iop.c
     `cd_read` wrapper) and `vkd_pipe_ms()`, which is a racy double read.
   - Check: wrong deltas around the boot early return.
-- **Present rectangle (working tree):** in `gs_vk.c vkd_present`, after the
+- **Present rectangle (986a215):** in `gs_vk.c vkd_present`, after the
   swapchain is ensured, the picture rectangle is scaled from the caller's
   client size to `sext` and clamped. Check the Smooth path (`draw_screen`
   viewport and scissor) and the menu rectangle.
