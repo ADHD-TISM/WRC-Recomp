@@ -1543,6 +1543,32 @@ static int is_z_psm(u32 p) { return p == PSMZ32 || p == PSMZ24 || p == PSMZ16 ||
  * vertex data. Only the Z buffer attached to a render target of the same width
  * is known here; columns last written by a transfer are left alone. */
 static void gsgl_sync_z_(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, u32 w, u32 h);
+/* a 32x1 row of a Z buffer read without waiting (Vulkan only; gs.c gs_rowread):
+   returns the scale used (>0) if a read was queued for owner, 0 if the caller must
+   take the waiting path (OpenGL, no GPU target, CPU-written columns, still busy) */
+int vkd_read_depth_async(dtex, int, int, int, int, void *, int); const void *vkd_async_peek(void *, int); void vkd_async_release(void *, int);
+int gsgl_row_depth_async(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, void *owner) {
+    if (!g_vkdev || !is_z_psm(zpsm)) return 0;
+    gsgl_flush();
+    target *t = 0; ztarget *z = 0;
+    for (int i = 0; i < NT && !t; i++) if (tg[i].used && tg[i].ztex && tg[i].zbp == zbp && tg[i].w == zbw * 64) t = &tg[i];
+    if (!t) return 0;
+    for (int i = 0; i < 16; i++) if (zt[i].used && zt[i].tex == t->ztex) z = &zt[i];
+    if (!z || y >= TH || x + 32 > t->w) return 0;
+    for (u32 c = x; c < x + 32; c++) if (z->local[c]) return 0;   /* local memory holds these: the waiting path syncs them */
+    return vkd_read_depth_async(t->ztex, (int)(x * S), (int)(y * S), (int)(32 * S), S, owner, 0) ? S : 0;
+}
+/* 1 and out filled (Z as gsgl_sync_z stores it) once the read for owner landed */
+int gsgl_row_depth_poll(void *owner, int s, u32 out[32]) {
+    const float *d = vkd_async_peek(owner, 0);
+    if (!d) return 0;
+    for (u32 xx = 0; xx < 32; xx++) {
+        double v = (double)d[xx * (u32)s] * 4294967296.0;
+        out[xx] = v <= 0 ? 0 : v >= 4294967295.0 ? 0xffffffffu : (u32)(v + 0.5);
+    }
+    vkd_async_release(owner, 0);
+    return 1;
+}
 void gsgl_sync_z(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, u32 w, u32 h) {
     u64 _c = __rdtsc(); gsgl_sync_z_(zbp, zbw, zpsm, x, y, w, h); g_tw[3] += __rdtsc() - _c;
 }

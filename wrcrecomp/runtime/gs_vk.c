@@ -641,6 +641,31 @@ void vkd_async_free(void *owner) {
         vk_free_buffer(&ab[i].b, &ab[i].m, &ab[i].map); memset(&ab[i], 0, sizeof ab[i]);
     }
 }
+/* Depth read without waiting (the lens-flare row, gs.c gs_rowread): the copy is
+   recorded into the frame's commands; vkd_async_peek gives the floats once the
+   slot's fence has signalled, checking fences without blocking. 0: the previous
+   read into this owner has not landed yet (the caller skips this one). */
+int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k) {
+    int i = ab_find(owner, k, 1); if (i < 0) return 0;
+    if (ab[i].full && ab[i].serial > serial_done) return 0;
+    if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return 0;
+    copy_to_buffer(z, x, y, w, h, ab[i].b);
+    ab[i].serial = slot[cs].serial; ab[i].full = 1;
+    return 1;
+}
+/* the data if it has landed, else NULL; never waits. Slots retire in serial order
+   only, so serial_done never passes a slot that is still running. */
+const void *vkd_async_peek(void *owner, int k) {
+    int i = ab_find(owner, k, 0); if (i < 0 || !ab[i].full) return NULL;
+    while (ab[i].serial > serial_done) {
+        vslot *lo = 0;
+        for (int j = 0; j < NSLOT; j++) if (slot[j].pending && (!lo || slot[j].serial < lo->serial)) lo = &slot[j];
+        if (!lo || vkGetFenceStatus(vkc.dev, lo->fence) != VK_SUCCESS) return NULL;
+        slot_retire(lo);
+    }
+    return ab[i].map;
+}
+void vkd_async_release(void *owner, int k) { int i = ab_find(owner, k, 0); if (i >= 0) ab[i].full = 0; }
 void vkd_read_depth(dtex c, dtex z, int x, int y, int w, int h, float *out) {
     (void)c;
     if (!rb_ensure(&rbb, &rbm, &rbmap, &rbsize, (size_t)w * h * 4)) return;

@@ -314,9 +314,28 @@ static void local_to_host(void) {
  * the last row read here and queues a new read (gst_rowread); this runs on the GS
  * stage in order with the draws, so the answer is the same data one query late. */
 void rowcache_put(u32 bitblt, u32 x0, u32 y, const u32 *row);   /* rowcache.c */
+int gsgl_row_depth_async(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, void *owner);
+int gsgl_row_depth_poll(void *owner, int s, u32 out[32]);
+/* Z rows on Vulkan are read without waiting: up to 4 in flight; finished ones go to
+   the row cache at the next call (gst_rowread is queued every frame or so) */
+static struct { int active, s; u32 bitblt, x0, y; } zpend[4];
 void gs_rowread(u32 bitblt, u32 x0, u32 y) {   /* GS stage */
     u32 sbp = bitblt & 0x3fff, sbw = (bitblt >> 16) & 63, spsm = (bitblt >> 24) & 63;
     if (spsm != PSMCT32 && spsm != PSMZ32) return;
+    if (spsm == PSMZ32) {
+        u32 r[32];
+        for (int i = 0; i < 4; i++)
+            if (zpend[i].active && gsgl_row_depth_poll(&zpend[i], zpend[i].s, r)) {
+                rowcache_put(zpend[i].bitblt, zpend[i].x0, zpend[i].y, r); zpend[i].active = 0;
+            }
+        for (int i = 0; i < 4; i++) if (!zpend[i].active) {
+            int s = gsgl_row_depth_async(sbp, sbw, spsm, x0, y, &zpend[i]);
+            if (s) { zpend[i].active = 1; zpend[i].s = s; zpend[i].bitblt = bitblt; zpend[i].x0 = x0; zpend[i].y = y; return; }
+            break;   /* not possible now: the waiting path below */
+        }
+        { static int busy_logged; int all = 1; for (int i = 0; i < 4; i++) all &= zpend[i].active;
+          if (all) { if (!busy_logged++) LOG("gs: flare Z reads: 4 in flight, skipping one\n"); return; } }
+    }
     u32 b0, b1; gs_rect_blocks(spsm, sbp, sbw, x0, y, 32, 1, &b0, &b1);
     { extern const char *g_dl_why; g_dl_why = "row read (flare)"; }
     gsgl_sync_vram_exact(b0, b1); gsgl_sync_z(sbp, sbw, spsm, x0, y, 32, 1);

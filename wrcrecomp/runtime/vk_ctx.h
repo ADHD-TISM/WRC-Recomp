@@ -27,7 +27,7 @@
     X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) \
     X(vkCreateGraphicsPipelines) X(vkDestroyPipeline) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdDraw) X(vkCmdSetViewport) X(vkCmdSetScissor) \
-    X(vkCmdCopyImage) X(vkCmdClearDepthStencilImage) X(vkResetDescriptorPool) X(vkFreeDescriptorSets) X(vkResetCommandPool) X(vkCmdDrawIndirect) X(vkGetPhysicalDeviceFeatures) X(vkCmdBindVertexBuffers) X(vkCmdSetStencilReference) X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData)
+    X(vkCmdCopyImage) X(vkCmdClearDepthStencilImage) X(vkResetDescriptorPool) X(vkFreeDescriptorSets) X(vkResetCommandPool) X(vkCmdDrawIndirect) X(vkGetPhysicalDeviceFeatures) X(vkCmdBindVertexBuffers) X(vkCmdSetStencilReference) X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkGetFenceStatus) X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData)
 #define X(n) extern PFN_##n n;
 VK_FUNCS(X)
 #undef X

@@ -57,7 +57,7 @@ or full screen on Vulkan:
   pushes.
 
 ## Queue (top = next)
-0. **Lens-flare read-back stalls** (pass 4, mostly fixed: see the Log. Left: an async depth read on the GS stage instead of the synchronous one, which waits ~8 ms per read, and the 89 first-row misses that still drain.) (Found pass 3, real-time drops.) The
+0. **Lens-flare read-back stalls** (DONE pass 10 on Vulkan: async Z rows; was pass 4, mostly fixed: see the Log. Left: an async depth read on the GS stage instead of the synchronous one, which waits ~8 ms per read, and the 89 first-row misses that still drain.) (Found pass 3, real-time drops.) The
    game's fn 0x1618e0 sends a GIF packet that reads back a 32x1 row of GS
    memory (BITBLTBUF from 0x223cd0/0x223cc0/0x223cd8, TRXPOS x&~31,y,
    TRXREG, FINISH, TRXDIR 1). It spins on CSR.FINISH (ra 0x161a64), reads
@@ -175,3 +175,13 @@ or full screen on Vulkan:
   identical. Codex review DEFERRED (limit).
 - 2026-12-04, pass 9 (item 8): 30-minute turbo run clean, memory flat.
   No code change.
+- 2026-12-04, pass 10 (item 0, the rest): on Vulkan, Z rows for the flare
+  are read without waiting (vkd_read_depth_async; vkd_async_peek polls
+  fences and retires slots in order only; gs.c keeps 4 reads in flight).
+  OpenGL, colour and CPU-written columns keep the waiting path.
+  - Real time, sun in view: FLARE_EVERY=1 was worse (82 gaps; each read
+    flushes the batch). Every 4 frames: 108 over 17 ms, 0 over 50 ms,
+    7 gaps, 1 underrun (pass 4: 204 / 8 / 31 / 6).
+  - Reference shots identical; the fence run has 1 of 23 with a slightly
+    brighter glare.
+  - Codex review DEFERRED (limit).

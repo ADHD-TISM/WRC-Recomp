@@ -240,6 +240,9 @@ int ee_hook(u32 a) {
         /* the next answer: a read on the GS stage. Each one waits for the GPU there (a
            synchronous download, ~8 ms), so at most one every FLARE_EVERY frames (default
            4) once a row is cached: the glare then follows the sun up to 4 frames late */
+        /* 4 also with Vulkan's non-waiting Z reads: each read flushes the batch and
+           breaks the indirect runs; every frame gave 82 gaps, every 4 frames 7 (Monaco,
+           sun in view, real time, 2026-12-04) */
         static int every = -1; if (every < 0) { const char *e = getenv("FLARE_EVERY"); every = e ? atoi(e) : 4; if (every < 1) every = 1; }
         static u64 last_req;
         if (have != 2 || g_frame - last_req >= (u64)every) { void gst_rowread(u32, u32, u32); gst_rowread(bitblt, x0, y); last_req = g_frame; }

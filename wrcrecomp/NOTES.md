@@ -814,3 +814,7 @@ new barriers cost.
   step. The card load at ~frame 176 (40 frames after the block appears)
   would flip it back, so game-side changes in the first 600 frames are
   undone. The present aspect (ws_active) follows the game.
+- Pass 10: Vulkan Z rows for the flare are read without waiting
+  (gs_vk.c vkd_read_depth_async / vkd_async_peek / vkd_async_release, gs_gl.c
+  gsgl_row_depth_async / _poll, gs.c zpend[4]). Real time, sun in view: 7 gaps,
+  1 underrun, 0 frames over 50 ms. FLARE_EVERY stays 4 (1 was worse).
