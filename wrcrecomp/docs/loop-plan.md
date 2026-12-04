@@ -106,3 +106,8 @@ or full screen on Vulkan:
     programs, and VU_CHECK compares registers and memory only, so revisit
     if a stage misdraws); recording overwrites .pcs (entries are merged by
     hand); VU_BENCH (debug only).
+- 2026-12-04, pass 2 (item 1): Time trial has all 14 rallies selectable
+  (scratch cover_tt.sh: column, row, stage). Stage 1 of every rally loads
+  and drives with a correct picture: no new VU1 programs, fallbacks, EE
+  code stores or heap failures. Running: a sweep of stages 2-6 of all 14
+  rallies. Codex is designing GS DATE support (item 5) in parallel.
