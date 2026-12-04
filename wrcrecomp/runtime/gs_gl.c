@@ -1209,6 +1209,22 @@ static void gsgl_flush_(void) {
     if (!n) return;
     gs_draw_state st = cur;
     int srect[4] = { 0, 0, 0, 0 };
+    {   /* GS_DATE_LOG=1 (diagnostic): batches with the destination alpha test or blending with
+           destination alpha, both not modelled (docs/gs-date-design.md); 400 lines at most */
+        static int on = -1, nlog; if (on < 0) { const char *e = getenv("GS_DATE_LOG"); on = e && *e == '1'; }
+        static u64 sig[64]; static int nsig;
+        u64 sg = (u64)st.date | (u64)st.datm << 1 | (u64)st.fpsm << 2 | (u64)(st.fbmsk >> 24) << 8 | (u64)st.abe << 16 | (u64)st.alpha_a << 17 |
+                 (u64)st.alpha_b << 19 | (u64)st.alpha_c << 21 | (u64)st.alpha_d << 23 | (u64)st.fba << 25 | (u64)st.tme << 26 | (u64)st.prim << 27 | (u64)st.fbp << 32;
+        int known = 0; for (int q = 0; q < nsig; q++) if (sig[q] == sg) known = 1;
+        if (on && (st.date || (st.abe && st.alpha_c == 1)) && !known && nsig < 64 && nlog < 400) {
+            sig[nsig++] = sg; nlog++;
+            float x0 = vb[0].x, x1 = x0, y0 = vb[0].y, y1 = y0;
+            for (u32 k = 1; k < n; k++) { if (vb[k].x < x0) x0 = vb[k].x; if (vb[k].x > x1) x1 = vb[k].x; if (vb[k].y < y0) y0 = vb[k].y; if (vb[k].y > y1) y1 = vb[k].y; }
+            LOG("gsdate: frame %llu date %u datm %u fb %x/%x msk %08x abe %u(%u%u%u%u fix %u) fba %u pabe %u tme %u prim %u verts %u z %u/%u box %.0f,%.0f-%.0f,%.0f\n",
+                (unsigned long long)g_frame, st.date, st.datm, st.fbp, st.fpsm, st.fbmsk, st.abe, st.alpha_a, st.alpha_b, st.alpha_c, st.alpha_d,
+                st.alpha_fix, st.fba, st.pabe, st.tme, st.prim, n, st.zbp, st.ztst, x0, y0, x1, y1);
+        }
+    }
     if (g_log_gs > 1)
         LOG("gs: batch %u verts prim %u fb %x/%u/%x msk %x tme %u tex %x/%u/%x %ux%u fst %u tfx %u abe %u(%u%u%u%u) z %u/%u/%u sc %u,%u-%u,%u v0 %.1f,%.1f c %02x%02x%02x%02x st %.3f,%.3f,%.3f\n",
             n, st.prim, st.fbp, st.fbw, st.fpsm, st.fbmsk, st.tme, st.tbp, st.tbw, st.tpsm, 1u << st.tw, 1u << st.th, st.fst, st.tfx,

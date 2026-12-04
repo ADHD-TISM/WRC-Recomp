@@ -77,7 +77,9 @@ or full screen on Vulkan:
    split screen.
 4. **Replays and other menu screens**: Options, Extras, the memory card
    screen, replays after a stage.
-5. **Destination alpha test (GS DATE)**: "gs: destination alpha test not
+5. **Destination alpha test (GS DATE)** (measured: one alpha-only kind on
+   Monaco, likely invisible; see docs/gs-date-design.md. Cross-check other
+   rallies with GS_DATE_LOG=1, then close or build it): "gs: destination alpha test not
    supported" is logged in every run, the menus included. Find what draws
    with DATE, whether it looks wrong, and implement it (it needs the
    destination alpha in the shader).
@@ -111,3 +113,8 @@ or full screen on Vulkan:
   and drives with a correct picture: no new VU1 programs, fallbacks, EE
   code stores or heap failures. Running: a sweep of stages 2-6 of all 14
   rallies. Codex is designing GS DATE support (item 5) in parallel.
+- 2026-12-04, pass 2 result: the sweep of 70 Time trial runs was clean. The
+  4 rallies Single rally unlocks offer 5 stages each; the other 10 offer
+  stage 1 only. 30 stages are covered, all clean. The locked stages and
+  rallies need progress, so item 2 comes next. GS DATE was measured
+  (likely invisible); GS_DATE_LOG=1 added.
