@@ -57,6 +57,21 @@ or full screen on Vulkan:
   pushes.
 
 ## Queue (top = next)
+0. **Lens-flare read-back stalls (found pass 3, real-time drops).** The
+   game's fn 0x1618e0 sends a GIF packet that reads back a 32x1 row of GS
+   memory (BITBLTBUF from 0x223cd0/0x223cc0/0x223cd8, TRXPOS x&~31,y,
+   TRXREG, FINISH, TRXDIR 1). It spins on CSR.FINISH (ra 0x161a64), reads
+   8 qw through reversed VIF1 into SPR 0x230, and returns one pixel (likely
+   sun occlusion). Each call costs 2 full GS drains (the CSR spin and the
+   read-back in hw.c).
+   - Measured: with the sun in view, 2128 calls in 4000 frames. Real time:
+     2066 frames over 17 ms, 114 gaps, 64 underruns (Monaco stage 1 at the
+     fence, about frame 9000+).
+   - Plan: answer from the previous completed read-back of the same rect
+     (one frame stale, like hardware-accurate emulators' async readback).
+     Either an override of fn 0x1618e0, or GS-thread publishing of l2h
+     results keyed by rect, with the EE not syncing when a fresh-enough
+     copy exists. Counters: the "hw: GS drains" exit line.
 1. **Coverage: every rally and stage.** (in progress, 2026-12-04, pass 1:
    Single rally on the user's save unlocks only Monaco, Sweden, Portugal and
    Spain. All 4 load and drive (route: scratch cover.sh: Single rally, N
@@ -70,7 +85,10 @@ or full screen on Vulkan:
    - VU1 programs that are not recompiled ("jumped to ... not generated");
    - broken pictures, hangs, IOP heap failures.
    Record each country's route in NOTES.
-2. **Finish a stage.** Drive a stage to the finish with a scripted
+2. **Finish a stage.** (pass 3: throttle-only is not enough. The car
+   wedges against a fence at about 2:18 on Monaco SS1 and "return to
+   track" never fires. It needs steering: an autopilot reading the car
+   position and heading from EE RAM, or a hand test by the user.) Drive a stage to the finish with a scripted
    throttle (X), check the results screen and the next stage, finish a
    rally, and check the save.
 3. **Two player mode**: start it with a second scripted pad and check the
@@ -118,3 +136,8 @@ or full screen on Vulkan:
   stage 1 only. 30 stages are covered, all clean. The locked stages and
   rallies need progress, so item 2 comes next. GS DATE was measured
   (likely invisible); GS_DATE_LOG=1 added.
+- 2026-12-04, pass 3 (item 2): throttle-only cannot finish. The run found
+  the lens-flare read-back stalls (item 0). Fixed: stick deadzone rescale
+  (Codex remark: a 30-count jump at the deadzone edge; Codex then hit its
+  usage limit until 4:24 PM, failure 1 of 2). Added the "hw: GS drains"
+  counters.

@@ -165,7 +165,10 @@ void check_frame_limit(void) {
         gst_sync(); gst_stats();
         { void gsgl_stats(void), vif_stats(void), vu_stats(void), gs_clut_stats(void); gsgl_stats(); gs_clut_stats(); vif_stats(); vu_stats(); spu2_stats(); }
         { extern u64 n_poll_skips, n_poll_skipped_cycles;
-          LOG("hw: %llu poll loops skipped ahead, %.1f s of emulated time\n", (unsigned long long)n_poll_skips, n_poll_skipped_cycles / 294912000.0); }
+          LOG("hw: %llu poll loops skipped ahead, %.1f s of emulated time\n", (unsigned long long)n_poll_skips, n_poll_skipped_cycles / 294912000.0);
+          { extern u64 n_csr_syncs, n_csr_early, n_rb_syncs, n_rb_qw; extern u32 g_csr_spin_ra;
+            LOG("hw: GS drains: %llu in CSR spins (last ra %08x), %llu FINISH answered early, %llu read-backs (%llu qw)\n",
+                (unsigned long long)n_csr_syncs, g_csr_spin_ra, (unsigned long long)n_csr_early, (unsigned long long)n_rb_syncs, (unsigned long long)n_rb_qw); } }
         exit(0);
     }
 }

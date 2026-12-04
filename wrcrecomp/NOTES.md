@@ -782,3 +782,13 @@ new barriers cost.
 - "destination alpha test not supported" in every run: queued (loop-plan).
 - Slow frames every 300 frames in coverage runs are GS_SHOT captures with 4
   runs at once, not game hitches.
+
+## Loop pass 3 (2026-12-04)
+- Stick deadzone: past the deadzone the travel is now rescaled to 1..255
+  (it jumped from 0 to ~61, a 30-count step in the PS2 axis). Stick-as-
+  button thresholds moved to keep the same physical travel (51, capture
+  129). Needs a hand test with a real stick.
+- Lens-flare read-back (fn 0x1618e0) drains the GS queue twice per call;
+  with the sun in view: real-time drops (loop-plan item 0). New exit line
+  "hw: GS drains: N in CSR spins, N FINISH answered early, N read-backs".
+- Throttle-only scripted driving cannot finish a stage (wedged at a fence).

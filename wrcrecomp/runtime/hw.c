@@ -163,6 +163,7 @@ static void dma_run(int ch) {
          * local->host transfer (gs.c). Done at once. */
         void gs_readback(u8 *dst, u32 n);
         u32 q = r[2] & 0xffff;
+        { extern u64 n_rb_syncs, n_rb_qw; n_rb_syncs++; n_rb_qw += q; }
         gst_sync(); { extern int g_log_gs; if (g_log_gs) LOG("dma1: read-back of %u qw to %08x\n", q, r[1]); }
         for (u32 k = 0; k < q; k++) gs_readback(dma_ptr(r[1] + k * 16, r[1] >> 31), 16);
         r[1] += q * 16; r[2] = 0;
@@ -278,6 +279,8 @@ static u32 io_read32_raw(u32 a) {
  * jumps to that event. Timers (their counts move with time) and the IPU are
  * left alone. --log-io turns it off only for logging clarity. */
 u64 n_poll_skips, n_poll_skipped_cycles;
+u64 n_csr_syncs, n_csr_early, n_rb_syncs, n_rb_qw;   /* full GS drains: CSR spins, FINISH answered early, read-backs */
+u32 g_csr_spin_ra;   /* EE return address of the latest CSR spin (main.c prints it) */
 static int g_fin_armed;   /* the game cleared CSR.FINISH since the last early answer (io_write32) */
 static inline int pollable(u32 pa) {
     if (pa >= 0x10000000 && pa < 0x10003000) return 0;     /* timers, IPU */
@@ -309,12 +312,13 @@ u32 io_read32(u32 a) {
                (g_fin_armed) and it is still clear. A spin on another CSR bit (VSINT,
                SIGNAL) must not use up a queued FINISH, or the real one is swallowed later. */
             if (g_fin_armed && !(v & 2) && gst_take_finish()) {   /* the FINISH it waits for is queued: answer now (gsthread.c) */
-                g_fin_armed = 0;
+                g_fin_armed = 0; n_csr_early++;
                 gs_csr |= 2;
                 if (!(gs_imr & 0x200)) intc_raise(0);
                 last_pa = pa; last_v = v = io_read32_raw(a); last_cyc = ee.cycles;
                 return v;
             }
+            n_csr_syncs++; g_csr_spin_ra = ee.r[31].w[0];
             gst_sync(); u32 v2 = io_read32_raw(a);
             if (v2 == v && ee.next_event > ee.cycles) {
                 n_poll_skips++; n_poll_skipped_cycles += ee.next_event - ee.cycles;

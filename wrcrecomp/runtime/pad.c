@@ -287,7 +287,11 @@ static void pad_sources(const xi_state *x, u8 v[PS_N]) {
     };
     for (unsigned k = 0; k < sizeof bt / sizeof bt[0]; k++) if (x->g.buttons & bt[k].xb) v[bt[k].s] = 255;
     v[PS_LT] = x->g.lt; v[PS_RT] = x->g.rt;
-#define DIR(raw, dz, neg, pos) do { int r_ = (raw); if (r_ > (dz)) v[pos] = (u8)(r_ >> 7); else if (r_ < -(dz)) v[neg] = (u8)((r_ < -32767 ? 32767 : -r_) >> 7); } while (0)
+    /* past the deadzone the travel is rescaled to 1..255: the raw value (r >> 7) jumped
+       from 0 to ~61 at the deadzone edge, a 30-count step in the PS2 axis (Codex) */
+#define DIR(raw, dz, neg, pos) do { int r_ = (raw); if (r_ < -32767) r_ = -32767; \
+        if (r_ > (dz)) v[pos] = (u8)(1 + (r_ - (dz)) * 254 / (32767 - (dz))); \
+        else if (r_ < -(dz)) v[neg] = (u8)(1 + (-r_ - (dz)) * 254 / (32767 - (dz))); } while (0)
     DIR(x->g.lx, 7849, PS_LSL, PS_LSR); DIR(x->g.ly, 7849, PS_LSD, PS_LSU);   /* XInput y: up is positive */
     DIR(x->g.rx, 8689, PS_RSL, PS_RSR); DIR(x->g.ry, 8689, PS_RSD, PS_RSU);
 #undef DIR
@@ -295,7 +299,7 @@ static void pad_sources(const xi_state *x, u8 v[PS_N]) {
 /* how far an input must go to count as a press of a PS2 button */
 static int press_threshold(int s) {
     if (s == PS_LT || s == PS_RT) return 30;
-    if (s >= PS_LSU) return 100;                  /* a stick direction: about 40% */
+    if (s >= PS_LSU) return 51;                   /* a stick direction: about 40% of full travel (rescaled values) */
     return 1;
 }
 
@@ -340,7 +344,7 @@ int pad_capture(void) {
         if (xi_get((DWORD)slot[k], &x) != 0) continue;
         u8 v[PS_N]; pad_sources(&x, v);
         for (int k = 1; k < PS_N; k++) {
-            int need = (k == PS_LT || k == PS_RT || k >= PS_LSU) ? 160 : 1;
+            int need = (k == PS_LT || k == PS_RT) ? 160 : k >= PS_LSU ? 129 : 1;   /* sticks: ~62% of travel (rescaled) */
             if (v[k] >= need && v[k] > bv) { bv = v[k]; best = k; }
         }
         if (best) break;
