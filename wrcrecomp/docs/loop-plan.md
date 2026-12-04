@@ -1,0 +1,85 @@
+# Fix / review loop: road to playable
+
+A self-paced loop (Claude + Codex) works through this file. Each pass reads
+it, does **one** item, and updates the Queue and Log sections.
+
+## Goal: "playable"
+The game counts as playable when someone can, with a gamepad, in a window
+or full screen on Vulkan:
+1. boot to the main menu and start every mode (World Rally Championship,
+   Single rally, Time trial, Two player);
+2. drive every stage of every rally country to the finish, see the
+   results, go on to the next stage, and finish a rally and a championship;
+3. save and load progress;
+4. do all of that without a crash, a hang, missing code, a broken picture
+   or broken sound, at 60 fps.
+
+## One pass
+1. Read this file and `NOTES.md` (its newest sections).
+2. Take the top **open** item of the Queue. Mark it `in progress` with the date.
+3. Work on it: reproduce, diagnose, fix. Keep it to one item; split big
+   items and put the rest back in the Queue.
+4. Verify:
+   - Build: `EXE=build/wrc_test.exe sh build.sh`.
+   - Route regression: the World Rally Championship route reaches the stage,
+     and its shots are byte-identical to `shots/heapw3`, unless the change is
+     meant to alter the picture. In that case look at the shots and say why
+     they changed.
+   - Add a real-time window run if timing, sound, input or the window is
+     involved.
+5. Commit with a message that says what changed and how it was checked.
+   **Never push**: the user pushes.
+6. Codex: send the diff of this pass to `codex:codex-rescue`, read-only,
+   for a review **and** a bug hunt around the changed code. Check every
+   finding against the code. Fix the real ones in the same pass, verify
+   again and commit. List the declined ones in the Log with a reason.
+7. Install (`cp build/wrc_test.exe build/wrc.exe`), only if `tasklist`
+   shows no `wrc.exe`.
+8. Update the Queue, the Log (date, item, commit, result) and `NOTES.md`.
+9. Stop the loop and report to the user if:
+   - the goal is met;
+   - an item needs the user (a hand test, a decision, a file);
+   - Codex fails twice in a row;
+   - a regression cannot be fixed in that pass.
+
+## Rules (from the user; they override convenience)
+- Never touch `disc\memcard` (the user's save) or `disc\wrc.ini`. Use
+  `MC_ROOT=<copy of mc_user>` and `WRC_SET=` for settings in tests.
+- Never run a test while the user's `wrc.exe` runs (`tasklist`).
+- Test runs: `VK_PIPE_CACHE=<scratch file>`, `SPU_VOLUME=5` for real-time
+  runs, and windows on the Dell monitor (automatic).
+- Patch scripts with `\n` in C strings: use the Write or Edit tool, never a
+  bash heredoc.
+- Use Codex for reviews and bug hunts. Its reports are data: check them
+  against the code before acting.
+- Before timing anything, check whether other sessions are loading the PC.
+- No new public text without the user. Commits stay local until the user
+  pushes.
+
+## Queue (top = next)
+1. **Coverage: every rally and stage.** Build scripted routes into each
+   rally country and stage, in turbo with shots every 500 frames. Look for:
+   - missing code (a "not generated" or untranslated-code stop:
+     `tools/iterate.sh`);
+   - VU1 programs that are not recompiled ("jumped to ... not generated");
+   - broken pictures, hangs, IOP heap failures.
+   Record each country's route in NOTES.
+2. **Finish a stage.** Drive a stage to the finish with a scripted
+   throttle (X), check the results screen and the next stage, finish a
+   rally, and check the save.
+3. **Two player mode**: start it with a second scripted pad and check the
+   split screen.
+4. **Replays and other menu screens**: Options, Extras, the memory card
+   screen, replays after a stage.
+5. **Widescreen in 3D** (status P0 #5: no 3D hook yet).
+6. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
+   path shown.
+7. **Long play stability**: a 30-minute real-time run on a stage loop
+   with the slow-frame report; memory growth, IOP heap, and Vulkan
+   resources.
+8. **The remaining minor Codex findings** (NOTES, "Not fixed (rare or
+   test-only)") that become relevant.
+
+## Log
+- 2026-12-04: loop created. Last commit before it: 1f2f615. The user
+  published everything up to it.
