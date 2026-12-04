@@ -819,27 +819,39 @@ new barriers cost.
   gsgl_row_depth_async / _poll, gs.c zpend[4]). Real time, sun in view: 7 gaps,
   1 underrun, 0 frames over 50 ms. FLARE_EVERY stays 4 (1 was worse).
 
-## Autopilot (2026-12-04): a scripted run finishes a stage
-`AUTOPILOT=1` (only with PAD_SCRIPT) steers player 1 along the road; the
-script still holds X. Code: pad.c `autopilot()`.
+## Autopilot (2026-12-04): scripted runs finish stages
+`AUTOPILOT=1` (only with PAD_SCRIPT) steers player 1 along the road. Code:
+pad.c `autopilot()`.
+- Contract: it drives while the script holds X for 30+ frames (menu taps
+  are shorter). After driving, 240 frames stopped = "done" (the finish, or
+  stuck): it lets go of X and the stick until the script releases X. So a
+  route holds X from the stage start until after the finish, then taps.
 - Car world matrix: *(u32*)0x22e664 -> 4x4 (rows right/up/forward, pos at
   +0x30); Y up, ~1 unit = 1 m. Car rotation also at global 0x22f340; chase
   camera eye 0x22fb20, look-at 0x22fb40; physics body (mass 1450) in heap.
-- Road lines: global 0x2190fc -> obj; obj+0x6c -> o2; o2+0xd4 -> table;
-  table+8 = pointers to 24 parallel lines across the road (Monaco SS1), each
-  up to 1007 vec4 points ~5 units apart in driving order, the whole stage.
-  Lines 10-13 are the flat road, the outer ones climb the banks and repeat
-  points. Adjacent lines start up to ~32 units apart (first points).
+- Road lines: a heap table of 8-64 pointers to parallel lines across the
+  road (18-24 seen), each one vec4 run of the whole stage (1007-1725 points,
+  ~5 units apart, driving order, past the finish). The middle lines are the
+  flat road; the outer ones climb the banks and repeat points. No static
+  pointer chain works on every stage (0x2190fc +0x6c +0xd4 +8 did only on
+  Monaco), so EE RAM is scanned (~once per stage, more when the car is lost
+  60 frames or at a line's end): the table whose middle line (400+ points)
+  passes within 40 units of the car. Menu-time data near (0,0) has ~200.
 - Steering: nearest point on the middle line, target 12 units + 0.6 s of
   travel ahead, stick = angle / 0.35 rad (full lock), X released when the
-  angle is over 0.5 rad above 15 units/s. Hands off once the car stops within
-  60 points of the line's end (the finish was point 956/1007) and whenever it
-  is over 40 units from the line (replay, menus).
-- Monaco SS1 Time trial (scratch ap5.sh = cover_tt.sh tag 0 0 0 + AUTOPILOT):
-  car stays 1-5 units from the line, finishes at frame ~11500 in 2:06.60
-  (record, the old one 2:15.00). After it: results (X) -> replay, X opens
-  its options; down x4 = exit stage, "< no >" needs Right, then X -> record
-  name entry (X on "ok") -> save replay / retry stage / return to main menu
-  -> main menu. HIGHSCORE.DAT and SETTINGS.DAT change on the test card.
-- Not tried yet: other stages and surfaces, a whole rally (next stage
-  after the results), championship saves, two players.
+  angle is over 0.5 rad above 15 units/s. No steering when the car is over
+  40 units from the line (replays, menus).
+- Results (Time trial, scratch ap.sh = cover_tt.sh + AUTOPILOT, args
+  column row stage): 0 0 0 (Monaco SS1) 2:06.60 record; 0 2 0, 1 0 0,
+  1 2 0, 0 3 3 reach their results screens; 1 4 2 stops near its end
+  (no shot after); 1 6 0 jams against something 10 units off the line at
+  point 936/1725 (no reversing yet). 1 2 0 rolled the car once and the game
+  put it back.
+- Monaco menus after the finish (scratch ap5.sh): results (X) -> replay,
+  X opens its options; down x4 = exit stage, "< no >" needs Right, then X ->
+  record name entry (X on "ok") -> save replay / retry stage / return to
+  main menu -> main menu. HIGHSCORE.DAT and SETTINGS.DAT change on the test
+  card.
+- Next: reverse out when stuck (needs a finish signal: the stage timer or
+  race state, not "near the line's end", since lines run past the finish);
+  a whole rally (next stage after the results); championship saves.

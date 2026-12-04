@@ -64,12 +64,11 @@
      `zpend`.
 
    Range: `git diff 0839cd9..HEAD -- wrcrecomp/runtime wrcrecomp/tools`.
-2. **Autopilot: done for Monaco SS1** (`AUTOPILOT=1`, NOTES "Autopilot").
-   The car finishes the stage (2:06.60), the results, replay, exit, record
-   entry and high-score save all work. Next: run it on other stages and
-   surfaces, then a whole rally (next stage after the results) and a
-   championship with saves. The route for the menus after the finish is in
-   NOTES.
+2. **Autopilot works** (`AUTOPILOT=1`, NOTES "Autopilot"). It finds the
+   road by scanning EE RAM. 5 of 6 Time trial stages tried reach their
+   results; on Monaco SS1 the replay, exit, record entry and high-score
+   save work too. Open: reversing out when stuck (1 stage jams), then a
+   whole rally and a championship with saves.
 3. **Hand tests for the user:**
    - the stick deadzone feel;
    - the crash dialog and widescreen in a window;

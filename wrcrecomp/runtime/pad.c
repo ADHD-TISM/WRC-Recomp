@@ -249,79 +249,134 @@ static int intro_press(void) {
    bends. Data (NOTES "Autopilot"):
    - car world matrix: *(u32*)0x22e664 -> rows right +0x00, up +0x10,
      forward +0x20, position +0x30 (Y up, 1 unit ~ 1 m);
-   - road lines: *(*(*(u32*)0x2190fc + 0x6c) + 0xd4) + 8 = table of pointers
-     to parallel lines across the road (vec4 x y z w, up to 1008 points ~5
-     units apart, in driving order); the middle line is taken as the path. */
+   - road lines: a heap table of 8-64 pointers to parallel lines across the
+     road (vec4 x y z w, 1000-1200 points ~5 units apart (1007 on Monaco SS1), in driving order).
+     No static pointer leads to it on every stage, so EE RAM is scanned for
+     it: the table whose middle line passes nearest the car (under 40 units).
+     The middle line is the path. */
 static int autopilot_on = -1;
-static u32 ap_rd(u32 a) { a &= 0x1ffffff; return a + 4 <= sizeof ee_ram ? *(u32 *)(ee_ram + a) : 0; }
-static int ap_ptr(u32 a) { a &= 0x1ffffff; return a >= 0x100000 && a < sizeof ee_ram - 0x10 && !(a & 3); }
-static const float *ap_vec(u32 a) { return (const float *)(ee_ram + (a & 0x1ffffff)); }
+#define AP_RAM ((u64)sizeof ee_ram)
+/* an EE address (any segment mirror) whose len bytes lie in RAM above 1 MB */
+static int ap_in(u32 a, u32 len) { u64 pa = a & 0x1fffffffu; return pa >= 0x100000 && pa + len <= AP_RAM; }
+static u32 ap_rd(u32 a) { u64 pa = a & 0x1fffffffu; return pa + 4 <= AP_RAM ? *(u32 *)(ee_ram + pa) : 0; }
+static const float *ap_vec(u32 a) { return (const float *)(ee_ram + (a & 0x1fffffffu)); }   /* only after ap_in */
 static int ap_finite(const float *v) { for (int i = 0; i < 3; i++) if (!(v[i] > -1e6f && v[i] < 1e6f)) return 0; return 1; }
 
-/* the lines' table and count; 0 if not in a stage */
-static int ap_lines(u32 *tab) {
-    u32 a = ap_rd(0x2190fc); if (!ap_ptr(a)) return 0;
-    u32 b = ap_rd(a + 0x6c); if (!ap_ptr(b)) return 0;
-    u32 c = ap_rd(b + 0xd4); if (!ap_ptr(c)) return 0;
-    *tab = c + 8;
-    u32 l0 = ap_rd(*tab); if (!ap_ptr(l0)) return 0;
-    const float *p0 = ap_vec(l0); if (!ap_finite(p0)) return 0;
-    int n = 1;
-    for (; n < 64; n++) {                 /* the next line starts within 50 units of the last (~32 seen) */
-        u32 l = ap_rd(*tab + 4 * n); if (!ap_ptr(l)) break;
-        const float *q = ap_vec(l), *r = ap_vec(ap_rd(*tab + 4 * (n - 1)));
+/* a road line starts here: 16-aligned, 4 finite points 0.5..40 units apart */
+static int ap_isline(u32 a) {
+    if ((a & 15) || !ap_in(a, 16 * 8)) return 0;
+    const float *v = ap_vec(a);
+    for (int k = 0; k < 3; k++) {
+        const float *p = v + 4 * k, *q = p + 4;
+        if (!ap_finite(p) || !ap_finite(q)) return 0;
+        float dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d = dx * dx + dy * dy + dz * dz;
+        if (d < 0.25f || d > 1600.f) return 0;
+    }
+    return 1;
+}
+
+/* points in a line: until a gap over 40 units, a bad value or the end of RAM
+   (outer lines repeat points) */
+static int ap_npts(u32 a) {
+    u64 room = (AP_RAM - (a & 0x1fffffffu)) / 16;
+    int max = room < 16384 ? (int)room : 16384, n = 1;
+    const float *L = ap_vec(a);
+    for (; n < max; n++) {
+        const float *p = L + 4 * (n - 1), *q = L + 4 * n;
         if (!ap_finite(q)) break;
-        float dx = q[0] - r[0], dy = q[1] - r[1], dz = q[2] - r[2];
-        if (dx * dx + dy * dy + dz * dz > 2500.f) break;
+        float dx = q[0] - p[0], dz = q[2] - p[2];
+        if (dx * dx + dz * dz > 1600.f) break;
     }
     return n;
 }
 
-/* points in a line: until a gap over 40 units or a bad value (outer lines repeat points) */
-static int ap_npts(const float *L) {
-    int n = 1;
-    for (; n < 1008; n++) {
-        const float *a = L + 4 * (n - 1), *b = L + 4 * n;
-        if (!ap_finite(b)) break;
-        float dx = b[0] - a[0], dz = b[2] - a[2], d = dx * dx + dz * dz;
-        if (d > 1600.f) break;
+/* squared distance from (cx, cz) to the nearest of np points of line L */
+static float ap_near(const float *L, int np, float cx, float cz, int *at) {
+    float best = 1e30f; int bi = 0;
+    for (int i = 0; i < np; i++) {
+        float dx = L[4 * i] - cx, dz = L[4 * i + 2] - cz, d = dx * dx + dz * dz;
+        if (d < best) { best = d; bi = i; }
     }
-    return n;
+    if (at) *at = bi;
+    return best;
+}
+
+/* scan EE RAM for the road-line table nearest the car; 0 if none */
+static u32 ap_scan(float cx, float cz, int *nl) {
+    const u32 *w = (const u32 *)ee_ram;
+    u32 nw = (u32)(AP_RAM / 4), pick = 0; float pick_d = 1600.f;
+    for (u32 k = 0x100000 / 4; k < nw; k++) {
+        if (!ap_isline(w[k])) continue;
+        u32 j = k;
+        while (j < nw && j - k < 64 && ap_isline(w[j])) j++;
+        u32 n = j - k;
+        if (n >= 8) {
+            u32 mid = w[k + n / 2];
+            int np = ap_npts(mid);
+            if (np >= 400) {                  /* stage lines run ~1000 points; menu-time data ~200 */
+                int at; float d = ap_near(ap_vec(mid), np, cx, cz, &at);
+                if (d < pick_d && at < np - 3) { pick_d = d; pick = k * 4; *nl = (int)n; }   /* not one the car has reached the end of */
+            }
+        }
+        k = j;
+    }
+    return pick;
 }
 
 static void autopilot(pad_in *p) {
-    static u32 last_line; static int idx, finished; static float px, pz, speed; static u64 last_log;
-    u32 car = ap_rd(0x22e664), tab;
-    if (!ap_ptr(car)) return;
+    static u32 tab, last_line; static int nl, idx, done, lost, driven, stopped, at_end; static float px, pz, speed;
+    static u64 last_log, last_scan, held_since;
+    /* a drive is the script holding X 30 frames or more (menu taps are
+       shorter); "done" (stopped 4 s after driving: the finish, or stuck) lets
+       go of X until the script releases it */
+    if (!(p->buttons & B_CROSS)) {
+        if (held_since && driven) LOG("autopilot: script let go of X at frame %llu\n", (unsigned long long)g_frame);
+        held_since = 0; done = driven = stopped = 0; return;
+    }
+    if (!held_since) held_since = g_frame;
+    if (done) { p->buttons &= (u16)~B_CROSS; return; }
+    if (g_frame - held_since < 30) return;
+    u32 car = ap_rd(0x22e664);
+    if (!ap_in(car, 64)) return;
     const float *M = ap_vec(car);
     if (!ap_finite(M) || !ap_finite(M + 8) || !ap_finite(M + 12)) return;
-    int nl = ap_lines(&tab); if (nl < 1) return;
-    u32 line = ap_rd(tab + 4 * (nl / 2));
-    const float *L = ap_vec(line);
-    int np = ap_npts(L); if (np < 8) return;
     float cx = M[12], cz = M[14];
+    /* the table: kept while its lines still look like lines; rescanned (at
+       most every 120 frames) when it is gone or the car has been off it 60 frames */
+    if (tab && (!ap_in(tab, 4 * (u32)nl) || !ap_isline(ap_rd(tab)) || !ap_isline(ap_rd(tab + 4 * (nl / 2))))) tab = 0;
+    if ((!tab || lost >= 60 || at_end >= 30) && (!last_scan || g_frame - last_scan >= 120)) {
+        last_scan = g_frame; lost = at_end = 0;
+        int n = 0; u32 t = ap_scan(cx, cz, &n);
+        if (t && t != tab) LOG("autopilot: road table %08x (%d lines) at frame %llu\n", t, n, (unsigned long long)g_frame);
+        if (t) { tab = t; nl = n; }
+    }
+    if (!tab) return;
+    u32 line = ap_rd(tab + 4 * (nl / 2));
+    if (!ap_isline(line)) return;
+    const float *L = ap_vec(line);
+    int np = ap_npts(line); if (np < 8) return;
     /* nearest point: whole line on a new line, else a window from the last index */
     int lo = 0, hi = np - 1;
     if (line == last_line) { lo = idx - 20 < 0 ? 0 : idx - 20; hi = idx + 60 > np - 1 ? np - 1 : idx + 60; }
-    else { last_line = line; px = cx; pz = cz; speed = 0; finished = 0; LOG("autopilot: new road line at frame %llu\n", (unsigned long long)g_frame); }
-    float best = 1e30f; int bi = lo;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = lo; i <= hi; i++) {
-            float dx = L[4 * i] - cx, dz = L[4 * i + 2] - cz, d = dx * dx + dz * dz;
-            if (d < best) { best = d; bi = i; }
-        }
-        if (best <= 1600.f || (lo == 0 && hi == np - 1)) break;
-        lo = 0; hi = np - 1;                    /* lost the car (restart, replay): search the whole line */
-    }
+    else { last_line = line; px = cx; pz = cz; speed = 0; }   /* a new section of the road, or a new stage */
+    int bi;
+    float best = ap_near(L + 4 * lo, hi - lo + 1, cx, cz, &bi); bi += lo;
+    if (best > 1600.f && (lo > 0 || hi < np - 1)) best = ap_near(L, np, cx, cz, &bi);   /* lost the car (restart, replay) */
     idx = bi;
-    /* hands off once the stage is done (near the line's end and stopped) and
-       whenever the car is off the road (replays, menus): the stick would move
-       menu choices */
-    if (bi >= np - 60 && speed < 1.f && !finished) { finished = 1; LOG("autopilot: stage end at frame %llu (point %d/%d), hands off\n", (unsigned long long)g_frame, bi, np); }
-    if (finished || best > 1600.f) { px = cx; pz = cz; return; }
+    /* hands off whenever the car is off the road (replays, menus) */
+    if (best > 1600.f) { lost++; px = cx; pz = cz; return; }
+    lost = 0; at_end = bi >= np - 3 ? at_end + 1 : 0;   /* the end of a road section: look for the next one */
     float v = sqrtf((cx - px) * (cx - px) + (cz - pz) * (cz - pz)) * 60.f;   /* units per second */
     if (v < 200.f) speed = speed * 0.9f + v * 0.1f;
     px = cx; pz = cz;
+    if (speed > 5.f) driven = 1;
+    stopped = driven && speed < 1.f ? stopped + 1 : 0;
+    if (stopped >= 240) {
+        done = 1; p->buttons &= (u16)~B_CROSS;
+        LOG("autopilot: stopped 4 s at frame %llu (point %d/%d, %.1f off the line): done, X released\n",
+            (unsigned long long)g_frame, bi, np, sqrtf(best));
+        return;
+    }
     /* target: walk the line ahead by 12 units + 0.6 s of travel */
     float ahead = 12.f + speed * 0.6f, walked = 0; int ti = bi;
     while (ti + 1 < np && walked < ahead) {
