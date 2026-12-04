@@ -93,3 +93,16 @@ or full screen on Vulkan:
 ## Log
 - 2026-12-04: loop created. Last commit before it: 1f2f615. The user
   published everything up to it.
+- 2026-12-04, pass 1 (item 1, coverage): commits 194fe02 + the Codex fix
+  commit. Monaco, Sweden, Portugal and Spain drive. Spain's 2 new VU1
+  programs and 3 entries are recompiled (VU_CHECK 0 mismatches). Codex
+  bug hunt on the VU1 recompiler:
+  - fixed: the fallback log is deduplicated by pc and program; added
+    VU_CODE_WATCH=1 (an EE store into VU1 code is not seen by the
+    generation). It found none in 5 routes.
+  - declined: a crafted hash collision (no real code does it); the threaded
+    VIF1 interrupt inside an MPG quadword (not seen in WRC); sticky flag
+    elision, FSOR and JR into a listed delay slot (no case in WRC's 18
+    programs, and VU_CHECK compares registers and memory only, so revisit
+    if a stage misdraws); recording overwrites .pcs (entries are merged by
+    hand); VU_BENCH (debug only).

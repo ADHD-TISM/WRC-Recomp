@@ -249,6 +249,7 @@ void ee_event(void) {
         gs_csr ^= 0x2000; gs_csr |= 8;   /* VSINT; the GS interrupt for it is raised below */
         if (vsync_flag_addr) { mw32(vsync_flag_addr, 1); if (vsync_field_addr) mw64(vsync_field_addr, (gs_csr >> 13) & 1); }
         spu2_update();
+        { void vu1_code_watch(void); vu1_code_watch(); }
         /* wait for the frame's deadline first, then present: the screen then gets
          * frames at even intervals however long the frame's work took (presenting
          * before the wait gave ~4 ms jitter on movie frames that decode a picture,

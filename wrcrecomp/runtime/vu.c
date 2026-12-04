@@ -194,6 +194,19 @@ static void rec_pcs(snap_t *s) {
     fclose(f);
 }
 
+/* VU_CODE_WATCH=1 (tests; kernel.c calls it each vblank): VU1 micro memory is
+ * also mapped for EE stores (hw.c), and those do not bump vu1_code_gen, so
+ * compiled code would run for a stale snapshot (Codex). The code is hashed
+ * once a frame; a change the generation did not see is logged (5 at most).
+ * Racy with the VU stage thread by design: a hint for coverage runs, not a fix. */
+void vu1_code_watch(void) {
+    static int on = -1; if (on < 0) { const char *e = getenv("VU_CODE_WATCH"); on = e && *e == '1'; }
+    if (!on) return;
+    static u32 gen; static u64 h; static int nlog;
+    u64 now = hash_code();
+    if (gen == vu1_code_gen && h && now != h && nlog < 5) { nlog++; LOG("vu: VU1 code changed without an upload (EE store?) at frame %llu\n", (unsigned long long)g_frame); }
+    gen = vu1_code_gen; h = now;
+}
 static void vu1_code_check(u32 pc) {
     if (!rec_init) { rec_init = 1; rec_dir = getenv("VU_RECORD"); }
     if (seen_gen != vu1_code_gen) {
@@ -220,11 +233,11 @@ static void vu_interp(vu_t *v, u32 pc, int n) { vu_interp_state(v, pc, n, -1, 0,
 static u64 n_rec_fallback;
 /* a recompiled program jumped to a pair the recompiler did not generate */
 void vu_rec_fallback(vu_t *v, u32 next, int ea, int bp, u32 bt) {
-    static u16 seen[64]; static int nseen;
+    static struct { u16 pc; u64 hash; } seen[64]; static int nseen;   /* by pc and program: two programs can miss the same pc (Codex) */
     n_rec_fallback++;
     u16 p = (u16)(next & 0x3ff8); int k;
-    for (k = 0; k < nseen && seen[k] != p; k++) {}
-    if (k == nseen && nseen < 64) { seen[nseen++] = p; LOG("vu: recompiled VU1 code jumped to %04x, not generated (add it as an entry to vu1_%016llx.pcs)\n", p, (unsigned long long)vu1_code_hash); }
+    for (k = 0; k < nseen && !(seen[k].pc == p && seen[k].hash == vu1_code_hash); k++) {}
+    if (k == nseen && nseen < 64) { seen[nseen].pc = p; seen[nseen].hash = vu1_code_hash; nseen++; LOG("vu: recompiled VU1 code jumped to %04x, not generated (add it as an entry to vu1_%016llx.pcs)\n", p, (unsigned long long)vu1_code_hash); }
     vu_interp_state(v, next, 1, ea, bp, bt);
 }
 /* a run starts at a pc that was not recorded as an entry (VU_RECORD): the
