@@ -91,7 +91,7 @@ or full screen on Vulkan:
    position and heading from EE RAM, or a hand test by the user.) Drive a stage to the finish with a scripted
    throttle (X), check the results screen and the next stage, finish a
    rally, and check the save.
-3. **Two player mode**: start it with a second scripted pad and check the
+3. **Two player mode** (DONE pass 5: track type stage and super special, P1/P2 car and driver, split screen; both drive; clean logs. Route: main menu down x3, X; PAD2_SCRIPT for player 2): start it with a second scripted pad and check the
    split screen.
 4. **Replays and other menu screens**: Options, Extras, the memory card
    screen, replays after a stage.
@@ -153,3 +153,6 @@ or full screen on Vulkan:
     slightly brighter glare.
   - Codex review DEFERRED: usage limit until 4:24 PM (passes 3 and 4 are
     reviewed together after it).
+- 2026-12-04, pass 5 (item 3): two-player stage (Monaco) and super-special
+  races run in split screen with both scripted pads; no new VU1 programs,
+  fallbacks or heap failures. No code change.
