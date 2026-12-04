@@ -57,7 +57,13 @@ or full screen on Vulkan:
   pushes.
 
 ## Queue (top = next)
-1. **Coverage: every rally and stage.** Build scripted routes into each
+1. **Coverage: every rally and stage.** (in progress, 2026-12-04, pass 1:
+   Single rally on the user's save unlocks only Monaco, Sweden, Portugal and
+   Spain. All 4 load and drive (route: scratch cover.sh: Single rally, N
+   downs on the rally list, X through difficulty, car, driver and loading,
+   then hold X). Spain added 2 VU1 programs. The other 10 rallies are locked
+   and need progress (item 2) or an unlock. Still open: Time trial and the
+   championship's later rallies.) Build scripted routes into each
    rally country and stage, in turbo with shots every 500 frames. Look for:
    - missing code (a "not generated" or untranslated-code stop:
      `tools/iterate.sh`);
@@ -71,13 +77,17 @@ or full screen on Vulkan:
    split screen.
 4. **Replays and other menu screens**: Options, Extras, the memory card
    screen, replays after a stage.
-5. **Widescreen in 3D** (status P0 #5: no 3D hook yet).
-6. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
+5. **Destination alpha test (GS DATE)**: "gs: destination alpha test not
+   supported" is logged in every run, the menus included. Find what draws
+   with DATE, whether it looks wrong, and implement it (it needs the
+   destination alpha in the shader).
+6. **Widescreen in 3D** (status P0 #5: no 3D hook yet).
+7. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
    path shown.
-7. **Long play stability**: a 30-minute real-time run on a stage loop
+8. **Long play stability**: a 30-minute real-time run on a stage loop
    with the slow-frame report; memory growth, IOP heap, and Vulkan
    resources.
-8. **The remaining minor Codex findings** (NOTES, "Not fixed (rare or
+9. **The remaining minor Codex findings** (NOTES, "Not fixed (rare or
    test-only)") that become relevant.
 
 ## Log

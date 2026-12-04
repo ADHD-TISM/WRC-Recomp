@@ -224,7 +224,7 @@ void vu_rec_fallback(vu_t *v, u32 next, int ea, int bp, u32 bt) {
     n_rec_fallback++;
     u16 p = (u16)(next & 0x3ff8); int k;
     for (k = 0; k < nseen && seen[k] != p; k++) {}
-    if (k == nseen && nseen < 64) { seen[nseen++] = p; LOG("vu: recompiled VU1 code jumped to %04x, not generated (add it as an entry)\n", p); }
+    if (k == nseen && nseen < 64) { seen[nseen++] = p; LOG("vu: recompiled VU1 code jumped to %04x, not generated (add it as an entry to vu1_%016llx.pcs)\n", p, (unsigned long long)vu1_code_hash); }
     vu_interp_state(v, next, 1, ea, bp, bt);
 }
 /* a run starts at a pc that was not recorded as an entry (VU_RECORD): the

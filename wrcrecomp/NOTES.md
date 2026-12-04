@@ -771,3 +771,14 @@ new barriers cost.
 - Slow-frame report in a resize test: 74.5 ms, 71.8 waiting for graphics
   during a swapchain rebuild. The user's frame-420 hitch matches the first
   swapchain made when the window appears (likely the same, not proven).
+
+## Loop pass 1: rally coverage (2026-12-04)
+- Single rally on the user's save: Monaco, Sweden, Portugal, Spain are
+  selectable (the other 10 greyed). All 4 load and drive (scratch cover.sh).
+- Spain needed 2 new VU1 programs (3ebdb462e9789167, c345b9e8351f6a18,
+  both entry 02c8 added) and entry 1860 in e5c9da9021fee50d: 18 programs.
+  VU_CHECK on the Spain route: 9,496,291 runs, 0 mismatches, no fallbacks.
+  The fallback log line now names the program's .pcs file.
+- "destination alpha test not supported" in every run: queued (loop-plan).
+- Slow frames every 300 frames in coverage runs are GS_SHOT captures with 4
+  runs at once, not game hitches.
