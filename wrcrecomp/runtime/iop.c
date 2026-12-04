@@ -263,8 +263,17 @@ static int create_thread(u32 entry, u32 stack_size, int prio, u32 gp) {
     }
     return -1;
 }
+/* a thread's fiber holds where it stopped (a semaphore wait, say). A thread that
+ * is terminated, deleted or started again must not resume there: drop the fiber,
+ * enter() makes a new one at the entry (Codex: a reused slot ran the old
+ * EVO_OPT4 movie feeder's continuation on the new thread's stack). */
+static void drop_fiber(int i) {
+    if (i <= 0 || i >= MAXT || !th[i].fiber || (in_iop && i == icur)) return;
+    DeleteFiber(th[i].fiber); th[i].fiber = 0;
+}
 static void start_thread(int i, u32 a0, u32 a1) {
     ithread *t = &th[i];
+    drop_fiber(i);
     memset(&t->ctx, 0, sizeof t->ctx);
     t->ctx.r[4] = a0; t->ctx.r[5] = a1; t->ctx.r[28] = t->gp;
     t->ctx.r[29] = t->stack + t->stack_size - 0x40;
@@ -458,14 +467,31 @@ void iop_import(const char *lib, int idx) {
         case 4: { int i = create_thread(ir32(A0 + 8), ir32(A0 + 12), (int)ir32(A0 + 16), IR[28]);
             if (g_log_sys) LOG("iop: CreateThread %d entry %08x prio %d\n", i, ir32(A0 + 8), (int)ir32(A0 + 16));
             IR[2] = (u32)i; return; }
-        case 5: if (A0 < MAXT) th[A0].used = 0; IR[2] = 0; return;
-        case 6: start_thread(A0, A1, 0); IR[2] = 0; preempt(); return;
+        /* kernel errors: KE_ILLEGAL_THID -406 (self), KE_UNKNOWN_THID -407, KE_DORMANT -413, KE_NOT_DORMANT -414 */
+        case 5: if (A0 == 0 || A0 >= MAXT || !th[A0].used) { IR[2] = (u32)-407; return; }        /* DeleteThread */
+                if (in_iop && (int)A0 == icur) { IR[2] = (u32)-406; return; }
+                /* a live (waiting or ready) thread: the kernel answers KE_NOT_DORMANT, but
+                   EVO_OPT4's clip stop (IRX 0x85744) deletes its sleeping refill worker without
+                   terminating it and forgets the ID either way: end it here, or each clip
+                   change would leak a thread slot and its stack (Codex) */
+                drop_fiber((int)A0); heap_free(th[A0].stack); th[A0].stack = 0; th[A0].used = 0;
+                th[A0].status = TS_DORMANT; th[A0].wait_type = WT_NONE;
+                IR[2] = 0; return;
+        case 10: if (A0 == 0 || A0 >= MAXT || !th[A0].used) { IR[2] = (u32)-407; return; }       /* TerminateThread */
+                 if (in_iop && (int)A0 == icur) { IR[2] = (u32)-406; return; }
+                 if (th[A0].status == TS_DORMANT) { IR[2] = (u32)-413; return; }
+                 drop_fiber((int)A0); th[A0].status = TS_DORMANT; th[A0].wait_type = WT_NONE;
+                 IR[2] = 0; return;
+        case 6: if (A0 == 0 || A0 >= MAXT || !th[A0].used) { IR[2] = (u32)-407; return; }        /* StartThread */
+                if (th[A0].status != TS_DORMANT) { IR[2] = (u32)-414; return; }
+                start_thread(A0, A1, 0); IR[2] = 0; preempt(); return;
         case 14: { int i = A0 ? (int)A0 : icur; th[i].prio = (int)A1; IR[2] = 0; preempt(); return; }
         case 20: IR[2] = (u32)icur; return;
         case 34: { u64 c = ee.cycles / 8; iw32(A0, (u32)c); iw32(A0 + 4, (u32)(c >> 32)); IR[2] = 0; return; }   /* GetSystemTime: 36.864 MHz ticks */
         case 24: if (th[icur].wakeups > 0) { th[icur].wakeups--; IR[2] = 0; return; }
                  block(WT_SLEEP, 0); IR[2] = 0; return;
-        case 25: case 26: { int i = (int)A0;
+        case 25: case 26: { int i = (int)A0;   /* WakeupThread / iWakeupThread */
+            if (i <= 0 || i >= MAXT || !th[i].used) { IR[2] = (u32)-407; return; }   /* a late callback with a forgotten ID (-1) */
             if (th[i].status == TS_WAIT && th[i].wait_type == WT_SLEEP) wake(i); else th[i].wakeups++;
             IR[2] = 0; if (idx == 25) preempt(); return; }
         case 39: { u64 c = (u64)A0 * 36864 / 1000; if (A1) { iw32(A1, (u32)c); iw32(A1 + 4, (u32)(c >> 32)); } IR[2] = 0; return; }   /* USec2SysClock */
@@ -804,7 +830,7 @@ void iop_reset(void) {
         th[i].used = 0;
         if (th[i].fiber) { DeleteFiber(th[i].fiber); th[i].fiber = 0; }   /* always called from the EE side */
     }
-    memset(sem, 0, sizeof sem); memset(loaded, 0, sizeof loaded);
+    memset(sem, 0, sizeof sem); memset(evf, 0, sizeof evf); memset(loaded, 0, sizeof loaded);
     nsrv = 0; rq_head = rq_tail = 0; heap_ptr = HEAP_BASE; niblk = 0; memset(pkt_owner, 0, sizeof pkt_owner);
     memset(trans_h, 0, sizeof trans_h); irq_stack = 0;   /* the heap is gone: so are the handlers and their stack */
     for (int c = 0; c < 2; c++) { spu2_block_stop(c); bt_seen[c] = -1; bt_next[c] = ~0ull; }

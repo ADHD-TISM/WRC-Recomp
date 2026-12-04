@@ -216,7 +216,18 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (menu_on_key(w, l)) return 0;   /* Esc opens the in-game menu; while open it takes the keys */
         break;
     case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { set_fullscreen(h, !is_full); return 0; } break;
-    case WM_CLOSE: LOG("gs: window closed\n"); menu_save_pending(); exit(0);   /* settings changed in an open menu are kept */
+    case WM_CLOSE: {   /* settings changed in an open menu are kept; a failed save asks first (Codex) */
+        static int asking;   /* the box pumps messages: a second close while it is up is ignored */
+        if (asking) return 0;
+        LOG("gs: window closed\n");
+        if (menu_save_pending() < 0) {
+            asking = 1;
+            int r = MessageBoxA(h, "Your menu settings could not be saved to wrc.ini.\n\nClose the game anyway?", "WRC",
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+            asking = 0;
+            if (r != IDYES) { LOG("gs: close cancelled (settings not saved)\n"); return 0; }
+        }
+        exit(0); }
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     }

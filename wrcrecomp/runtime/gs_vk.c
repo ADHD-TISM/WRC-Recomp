@@ -683,13 +683,34 @@ static VkFramebuffer framebuffer(dtex c, dtex z) {
     fbc[nfbc].c = c; fbc[nfbc].z = z; fbc[nfbc].fb = fb; nfbc++;
     return fb;
 }
-static double t_pipe_ms;   /* time spent making draw pipelines */
-typedef struct { u32 key; VkPipeline p; } pentry;
-static pentry pcache[512]; static int npc;
+static double t_pipe_ms;   /* time spent making draw pipelines on the GS thread */
+/* Draw pipelines. The driver needs 30-370 ms for a new one (AMD), and a menu
+ * screen needing ten new ones froze for a second. So:
+ *  - a VkPipelineCache is loaded from vk_pipelines.bin and saved at exit
+ *    (the driver checks its header; ours is checked too);
+ *  - the keys used are written to vk_pipelines.keys, and a warm-up thread
+ *    builds those keys plus a built-in list (warm_keys) at start-up, before
+ *    the game asks for them.
+ * VK_PIPE_CACHE=0: no files, no warm-up; VK_PIPE_CACHE=<file>: another file.
+ * ptab: one slot per key (keys are 15 bits), set once by compare-exchange, so
+ * readers need no lock; pfail marks a key whose pipeline the driver refused
+ * (its draws are skipped, and it is not retried every draw). */
+#define NKEY (1 << 15)
+static VkPipeline volatile ptab[NKEY]; static volatile u8 pfail[NKEY]; static volatile LONG npc;
+static VkPipelineCache pipe_cache; static char pipe_file[512]; static int pipe_keys_loaded = -1;
+static HANDLE warm_thread; static volatile LONG warm_stop, warm_built;
+/* keys seen in the menus and a Monte Carlo stage (VK_PIPE_KEYS_LOG=1 lists new ones) */
+static const u16 warm_keys[] = { 0x1c0, 0x1ea, 0x1ee, 0x200, 0x20e, 0x2200, 0x22a, 0x2a, 0x3c0, 0x3ee, 0x5c0, 0x5ce, 0x5ea, 0x5ee, 0x7c0, 0x7ce, 0x7ee };
 static const VkCompareOp zop[4] = { VK_COMPARE_OP_NEVER, VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_GREATER };
 /* key: bit 0 float colour, 1 depth, 2-4 ztest, 5 zwrite, 6-9 colour mask, 10 blend, 11-12 equation, 13 lines, 14 resolve */
-static VkPipeline pipeline(u32 key) {
-    for (int i = 0; i < npc; i++) if (pcache[i].key == key) return pcache[i].p;
+static VkPipeline pc_find(u32 key) { return key < NKEY ? (VkPipeline)__atomic_load_n((void *const *)&ptab[key], __ATOMIC_ACQUIRE) : VK_NULL_HANDLE; }
+/* pfail: 0 = fine; 255 = refused for good; 1..254 = out of memory that many times
+   (retried after 120 frames each, at most 8 times: memory may come back) */
+static volatile u64 pfail_until[NKEY];
+/* build one pipeline; safe on any thread once vkd_init made the render passes */
+
+static __thread VkResult make_res;
+static VkPipeline make_pipeline(u32 key) {
     int fl = key & 1, dep = (key >> 1) & 1, zt = (key >> 2) & 7, zw = (key >> 5) & 1, cmk = (key >> 6) & 15, bl = (key >> 10) & 1, eq = (key >> 11) & 3, ln = (key >> 13) & 1, res = (key >> 14) & 1;
     VkPipelineShaderStageCreateInfo st[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = res ? m_fsv : m_vs, .pName = "main" },
@@ -718,13 +739,122 @@ static VkPipeline pipeline(u32 key) {
         .pInputAssemblyState = &ia, .pViewportState = &vps, .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
         .pColorBlendState = &cb, .pDynamicState = &dy, .layout = res ? pl_res : pl_draw, .renderPass = render_pass(fl ? DF_RGBA32F : DF_RGBA8, dep) };
     VkPipeline p = VK_NULL_HANDLE;
-    LARGE_INTEGER q0, q1, qf; QueryPerformanceCounter(&q0);
-    VkResult pr_ = vkCreateGraphicsPipelines(vkc.dev, VK_NULL_HANDLE, 1, &gp, NULL, &p);
-    QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&qf);
-    { double ms = (q1.QuadPart - q0.QuadPart) * 1000.0 / qf.QuadPart; t_pipe_ms += ms; if (ms > 5) LOG("vk: pipeline %x took %.1f ms to make (frame %llu)\n", key, ms, (unsigned long long)g_frame); }
-    if (pr_ != VK_SUCCESS) LOG("vk: cannot make pipeline %x\n", key);
-    if (npc < 512) { pcache[npc].key = key; pcache[npc].p = p; npc++; }
+    make_res = vkCreateGraphicsPipelines(vkc.dev, pipe_cache, 1, &gp, NULL, &p);
+    if (make_res != VK_SUCCESS) { LOG("vk: cannot make pipeline %x (VkResult %d)\n", key, (int)make_res); p = VK_NULL_HANDLE; }
+
     return p;
+}
+/* add a built pipeline; if another thread added the key first, keep theirs */
+static VkPipeline pc_insert(u32 key, VkPipeline p) {
+    if (key >= NKEY) return p;
+    if (!p) {
+        int oom = make_res == VK_ERROR_OUT_OF_HOST_MEMORY || make_res == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        /* one compare-exchange per change: a permanent 255 is never overwritten, and two
+           threads' out-of-memory failures both count (Codex) */
+        u8 n = __atomic_load_n(&pfail[key], __ATOMIC_ACQUIRE);
+        for (;;) {
+            if (n == 255) break;
+            u8 nn = oom && n < 8 ? (u8)(n + 1) : (u8)255;
+            if (nn != 255) __atomic_store_n(&pfail_until[key], g_frame + 120, __ATOMIC_RELAXED);
+            if (__atomic_compare_exchange_n(&pfail[key], &n, nn, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+        }
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline old = (VkPipeline)InterlockedCompareExchangePointer((void *volatile *)&ptab[key], (void *)p, NULL);
+    if (!old) { InterlockedIncrement(&npc); return p; }
+    vkDestroyPipeline(vkc.dev, p, NULL);   /* never bound: made by the thread that lost the race */
+    return old;
+}
+/* VK_NULL_HANDLE: the driver cannot make it; the caller skips the draw */
+static VkPipeline pipeline(u32 key) {
+    VkPipeline p = pc_find(key);
+    if (p) return p;
+    if (key < NKEY) { u8 f = __atomic_load_n(&pfail[key], __ATOMIC_ACQUIRE);
+        if (f == 255 || (f && g_frame < __atomic_load_n(&pfail_until[key], __ATOMIC_RELAXED))) return VK_NULL_HANDLE; }
+    LARGE_INTEGER q0, q1, qf; QueryPerformanceCounter(&q0);
+    p = pc_insert(key, make_pipeline(key));
+    QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&qf);
+    double ms = (q1.QuadPart - q0.QuadPart) * 1000.0 / qf.QuadPart; t_pipe_ms += ms;
+    if (ms > 5) LOG("vk: pipeline %x took %.1f ms to make (frame %llu)\n", key, ms, (unsigned long long)g_frame);
+    { static int kl = -1; if (kl < 0) { const char *e = getenv("VK_PIPE_KEYS_LOG"); kl = e && *e == '1'; }
+      if (kl) LOG("vk: new pipeline key %#x at frame %llu\n", key, (unsigned long long)g_frame); }
+    return p;
+}
+
+/* ---- pipeline cache files and warm-up ---------------------------------- */
+static u32 file_keys[NKEY]; static int n_file_keys;
+static DWORD WINAPI warm_main(void *arg) {
+    (void)arg;
+    LARGE_INTEGER q0, q1, qf; QueryPerformanceCounter(&q0); QueryPerformanceFrequency(&qf);
+    int n = 0;
+    for (int pass = 0; pass < 2 && !warm_stop; pass++) {
+        int cnt = pass ? (int)(sizeof warm_keys / sizeof warm_keys[0]) : n_file_keys;
+        for (int i = 0; i < cnt && !warm_stop; i++) {
+            u32 k = pass ? warm_keys[i] : file_keys[i];
+            if (k >= NKEY || pc_find(k) || __atomic_load_n(&pfail[k], __ATOMIC_ACQUIRE)) continue;
+            pc_insert(k, make_pipeline(k)); n++;
+        }
+    }
+    QueryPerformanceCounter(&q1);
+    warm_built = n;
+    LOG("vk: warm-up built %d pipelines in %.0f ms (background)\n", n, (q1.QuadPart - q0.QuadPart) * 1000.0 / qf.QuadPart);
+    return 0;
+}
+static void pipe_cache_open(const VkPhysicalDeviceProperties *pr) {
+    const char *e = getenv("VK_PIPE_CACHE");
+    if (e && !strcmp(e, "0")) { pipe_file[0] = 0; }
+    else snprintf(pipe_file, sizeof pipe_file, "%s", e && *e ? e : "vk_pipelines.bin");
+    void *data = NULL; size_t size = 0;
+    if (pipe_file[0]) {
+        FILE *f = fopen(pipe_file, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+            if (sz > 32 && sz < (64 << 20) && (data = malloc((size_t)sz)) && fread(data, 1, (size_t)sz, f) == (size_t)sz) size = (size_t)sz;
+            fclose(f);
+            /* header: length, version 1, vendor, device, UUID (Vulkan spec, VkPipelineCacheHeaderVersionOne) */
+            const u32 *h = data; const u8 *u = (const u8 *)data + 16;
+            if (size && (h[0] < 32 || h[1] != 1 || h[2] != pr->vendorID || h[3] != pr->deviceID || memcmp(u, pr->pipelineCacheUUID, 16))) {
+                LOG("vk: %s is for another GPU or driver: starting a new one\n", pipe_file); size = 0;
+            }
+        }
+        char kf[530]; snprintf(kf, sizeof kf, "%s.keys", pipe_file);
+        f = fopen(kf, "r");
+        if (f) { unsigned k; while (n_file_keys < NKEY && fscanf(f, "%x", &k) == 1) if (k < NKEY) file_keys[n_file_keys++] = k; fclose(f); }
+    }
+    VkPipelineCacheCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = size, .pInitialData = size ? data : NULL };
+    if (vkCreatePipelineCache(vkc.dev, &ci, NULL, &pipe_cache) != VK_SUCCESS) {
+        ci.initialDataSize = 0; ci.pInitialData = NULL;
+        if (vkCreatePipelineCache(vkc.dev, &ci, NULL, &pipe_cache) != VK_SUCCESS) pipe_cache = VK_NULL_HANDLE;
+    }
+    free(data);
+    pipe_keys_loaded = n_file_keys;
+    LOG("vk: pipeline cache %s (%zu bytes loaded, %d keys)\n", pipe_file[0] ? pipe_file : "off", size, n_file_keys);
+    if (pipe_file[0]) warm_thread = CreateThread(NULL, 0, warm_main, NULL, 0, NULL);
+}
+/* at exit: stop the warm-up, then write the cache and the key list (each through a temp file) */
+static void pipe_cache_save(void) {
+    if (warm_thread) { warm_stop = 1; WaitForSingleObject(warm_thread, INFINITE); CloseHandle(warm_thread); warm_thread = NULL; }
+    if (!pipe_cache || !pipe_file[0]) return;
+    char tmp[560]; snprintf(tmp, sizeof tmp, "%s.%lu.tmp", pipe_file, (unsigned long)GetCurrentProcessId());
+    size_t size = 0;
+    if (vkGetPipelineCacheData(vkc.dev, pipe_cache, &size, NULL) == VK_SUCCESS && size) {
+        void *d = malloc(size);
+        if (d && vkGetPipelineCacheData(vkc.dev, pipe_cache, &size, d) == VK_SUCCESS) {
+            FILE *f = fopen(tmp, "wb");
+            if (f) { int ok = fwrite(d, 1, size, f) == size; ok &= fclose(f) == 0;
+                     if (!ok || !MoveFileExA(tmp, pipe_file, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp); }
+        }
+        free(d);
+    }
+    LONG n = npc;
+    if (n > pipe_keys_loaded) {   /* new keys this run: write all of them */
+        char kf[530], kt[600]; snprintf(kf, sizeof kf, "%s.keys", pipe_file); snprintf(kt, sizeof kt, "%s.%lu.tmp", kf, (unsigned long)GetCurrentProcessId());
+        FILE *f = fopen(kt, "w");
+        if (f) {
+            for (u32 k = 0; k < NKEY; k++) if (ptab[k]) fprintf(f, "%x\n", k);
+            if (fclose(f) != 0 || !MoveFileExA(kt, kf, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(kt);
+        }
+    }
 }
 static void begin_pass(dtex c, dtex z) {
     if (pass_on && pass_c == c && pass_z == z) return;
@@ -836,11 +966,12 @@ static void vkd_draw_batch_(const dev_batch *b, const gs_vertex *v, u32 n) {
             else if (b->afail == 2) m = 0;                         /* ZB_ONLY */
             else if (b->afail == 3) { m &= 7; k &= ~(1u << 5); }   /* RGB_ONLY */
         }
+        VkPipeline pp = pipeline(k | m << 6);
+        if (!pp) continue;   /* the driver refused this state: nothing sane to draw with */
         u32 di = s->ndd++;
         vpush *d = (vpush *)(s->dmap + (size_t)di * sizeof(vpush));
         pack(&b->u, pass, d);
         d->t0[0] = ti[0]; d->t0[1] = ti[1]; d->t0[2] = ti[2]; d->t0[3] = ti[3]; d->t1[0] = ti[4]; d->t1[1] = ti[5]; d->t1[2] = ti[6]; d->t1[3] = 0;
-        VkPipeline pp = pipeline(k | m << 6);
         if (pp != bound_pipe) { static u32 lastkey; if (g_frame > 6150) { extern u64 g_keyflip[16]; u32 x = (k | m << 6) ^ lastkey; for (int q = 0; q < 16; q++) if (x >> q & 1) g_keyflip[q]++; } lastkey = k | m << 6; brk_pipe += run_n != 0; flush_run(); vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pp); bound_pipe = pp; }
         n_draws++;
         if (!g_vk_indirect) { vkCmdDraw(c, n, 1, first, di); continue; }
@@ -863,7 +994,9 @@ void vkd_resolve(dtex dst, int vw, int vh, const int *scr, const int *cm, dtex s
     VkViewport vp = { 0, 0, (float)vw, (float)vh, 0, 1 }; VkRect2D sc = { { scr[0], scr[1] }, { (uint32_t)scr[2], (uint32_t)scr[3] } };   /* only the batch's scissor */
     vkCmdSetViewport(c, 0, 1, &vp); vkCmdSetScissor(c, 0, 1, &sc); have_vp = have_sc = 0;
     u32 cmk = (cm[0] ? 1u : 0u) | (cm[1] ? 2u : 0u) | (cm[2] ? 4u : 0u) | (cm[3] ? 8u : 0u);
-    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline((1u << 14) | cmk << 6)); bound_pipe = VK_NULL_HANDLE;
+    VkPipeline rp = pipeline((1u << 14) | cmk << 6);
+    if (!rp) return;   /* the driver refused the resolve pipeline */
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, rp); bound_pipe = VK_NULL_HANDLE;
     struct { u32 m[4]; int wrap; } pc = { { mask4[0], mask4[1], mask4[2], mask4[3] }, wrap };
     vkCmdPushConstants(c, pl_res, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     vkCmdDraw(c, 3, 1, 0, 0);
@@ -1055,7 +1188,7 @@ void vkd_stats(void) {
           (unsigned long long)n_sub_late, t_sub_late * 1000.0 / f.QuadPart, (unsigned long long)n_slotwait_late, t_slotwait_late * 1000.0 / f.QuadPart, t_rec_late * 1000.0 / f.QuadPart); }
     if (g_vkdev) LOG("vk: %llu render passes, %llu barriers, %llu draws in %llu indirect calls; runs ended by viewport %llu, scissor %llu, pipeline %llu, pass/barrier/copy %llu, gap %llu\n", (unsigned long long)n_passes, (unsigned long long)n_barriers, (unsigned long long)n_draws, (unsigned long long)n_runs, (unsigned long long)brk_vp, (unsigned long long)brk_sc, (unsigned long long)brk_pipe, (unsigned long long)brk_pass, (unsigned long long)brk_gap);
     if (g_vkdev) LOG("vk: %llu submits, %llu waits for read-backs, %llu texture sets made, %llu reused, %d pipelines, %d framebuffers\n",
-        (unsigned long long)n_submits, (unsigned long long)n_waits, (unsigned long long)n_sets, (unsigned long long)n_sets_reused, npc, nfbc);
+        (unsigned long long)n_submits, (unsigned long long)n_waits, (unsigned long long)n_sets, (unsigned long long)n_sets_reused, (int)npc, nfbc);
 }
 
 /* at exit (any path: frame limit, window closed, menu exit): the graphics threads finish what is queued
@@ -1065,6 +1198,7 @@ static void vk_atexit(void) {
     if (!g_vkdev) return;
     extern void gst_sync(void); gst_sync();
     vkDeviceWaitIdle(vkc.dev);
+    pipe_cache_save();
     for (int i = 0; i < n_old_sem; i++) vkDestroySemaphore(vkc.dev, old_sem[i], NULL);   /* earlier swapchains' present semaphores */
     n_old_sem = 0;
 }
@@ -1160,6 +1294,8 @@ int vkd_init(void) {
         vkUpdateDescriptorSets(vkc.dev, 6, w, 0, NULL);
     }
     { const char *e = getenv("VK_INDIRECT"); if (e && *e == '0') g_vk_indirect = 0; }
+    for (int ci = 0; ci < 2; ci++) for (int d = 0; d < 2; d++) render_pass(ci ? DF_RGBA32F : DF_RGBA8, d);   /* before the warm-up thread uses them */
+    pipe_cache_open(&pr);
     g_vkdev = 1;
     atexit(vk_atexit);
     LOG("vk: device ready: Vulkan draws the GS%s\n", g_vk_indirect ? " (runs of draws as indirect calls)" : "");

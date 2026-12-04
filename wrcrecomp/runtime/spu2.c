@@ -384,6 +384,7 @@ static FILE *out_raw;
 static DWORD WINAPI audio_thread(void *p) {
     (void)p;
     int primed = 0;
+    u32 frac = 0;   /* resampler phase between ring frames, 16.16 */
     for (;;) {
         WaitForSingleObject(wev, 5);
         int pending = 0; u32 queued = 0;
@@ -399,27 +400,40 @@ static DWORD WINAPI audio_thread(void *p) {
                 hdr[k].dwBufferLength = MINF * 4;
                 extern volatile int g_menu_open;
                 if (primed && g_frame > 120 && !g_menu_open) { n_spu_underruns++; if (n_spu_underruns <= 60) LOG("spu2: underrun at frame %llu\n", (unsigned long long)g_frame); }
-                primed = 0;
+                primed = 0; frac = 0;
             } else {
                 /* With vsync pacing the game runs at the display's 60.00 Hz instead
-                 * of 59.94, so it mixes 48048 frames a second for a 48000 device.
-                 * While the cushion plus ~43 ms is waiting, skip 1 frame in 256 (inaudible). */
-                u32 r0 = rd, src = 0, drop = queued + avail > PRIME + 2 * WBUF;
-                /* src must never pass avail: a skipped frame plus a full buffer once moved
-                 * rd past wr, the ring then looked full forever and only zeros played */
-                u32 i = 0;
-                for (; i < n && src < avail; i++, src++) {
-                    if (drop && i && (i & 255) == 0 && src + 1 < avail) { src++; n_spu_dropped++; }
-                    wbuf[k][i] = ring[(r0 + src) & (RING - 1)];
+                 * of 59.94, so it mixes ~48048 frames a second for a 48000 device.
+                 * The backlog is held near PRIME + WBUF by playing the ring slightly
+                 * fast or slow (linear interpolation, at most +0.3% / -0.1%: a pitch
+                 * change far below hearing). Skipping whole frames clicked (Codex). */
+                s32 err = (s32)(queued + avail) - (s32)(PRIME + WBUF);
+                s32 adj = err / 16; if (adj > 200) adj = 200; if (adj < -64) adj = -64;
+                u32 step = 65536 + adj;
+                u32 r0 = rd, pos = frac, i = 0;
+                /* pos >> 16 + 1 must stay below avail: never read past wr (reading
+                 * past it once made the ring look full forever, only zeros played) */
+                for (; i < n && (pos >> 16) + 1 < avail; i++, pos += step) {
+                    u32 a = ring[(r0 + (pos >> 16)) & (RING - 1)], b = ring[(r0 + (pos >> 16) + 1) & (RING - 1)];
+                    s64 f = pos & 0xffff;   /* 64-bit products: no reliance on -fwrapv */
+                    s32 l = (s16)a + (s32)((((s64)(s16)b - (s16)a) * f) >> 16);
+                    s32 r = (s16)(a >> 16) + (s32)((((s64)(s16)(b >> 16) - (s16)(a >> 16)) * f) >> 16);
+                    wbuf[k][i] = (u16)l | (u32)(u16)r << 16;
                 }
                 n = i; queued += n;
-                rd = r0 + src;
+                rd = r0 + (pos >> 16); frac = pos & 0xffff;
+                { static s64 net; net += (s64)(pos >> 16) - (s64)n;   /* source frames used minus frames played */
+                  if (net > 0) { n_spu_dropped += (u64)net; net = 0; } }
                 hdr[k].dwBufferLength = n * 4;
             }
             if (out_raw) fwrite(wbuf[k], 1, hdr[k].dwBufferLength, out_raw);   /* SPU_OUT_RAW: exactly what the device gets */
             hdr[k].dwFlags &= ~WHDR_DONE;
             MMRESULT wr_res = waveOutWrite(wo, &hdr[k], sizeof hdr[k]);
-            if (wr_res != MMSYSERR_NOERROR) { static int nerr; if (nerr++ < 5) LOG("spu2: waveOutWrite failed %u\n", wr_res); }
+            if (wr_res != MMSYSERR_NOERROR) {   /* the device did not take it: keep the slot usable (that audio is lost) */
+                static int nerr; if (nerr++ < 5) LOG("spu2: waveOutWrite failed %u\n", wr_res);
+                hdr[k].dwFlags |= WHDR_DONE;
+                continue;
+            }
             pending++;
         }
     }
@@ -454,7 +468,7 @@ void spu2_stats(void) {
     static int done; if (done++) return;
     if (wo) { MMTIME t = { TIME_SAMPLES }; waveOutGetPosition(wo, &t, sizeof t); LOG("spu2: device played %lu frames\n", (unsigned long)t.u.sample); extern void audio_diag(int); audio_diag(0); }
     LOG("spu2: %llu key-ons, %llu volume reads in sweep mode (not modelled)\n", (unsigned long long)n_kon, (unsigned long long)n_sweep_vol);
-    LOG("spu2: %llu frames mixed, %llu output underruns, %llu frames dropped for drift\n", (unsigned long long)n_spu_frames,
+    LOG("spu2: %llu frames mixed, %llu output underruns, %llu frames played away for drift (resampled)\n", (unsigned long long)n_spu_frames,
         (unsigned long long)n_spu_underruns, (unsigned long long)n_spu_dropped);
     LOG("spu2: voice sum peak core0 %d, core1 %d (32767 = full scale); %llu frames clipped at the output\n",
         core_peak[0], core_peak[1], (unsigned long long)n_clip);

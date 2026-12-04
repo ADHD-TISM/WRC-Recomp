@@ -158,12 +158,12 @@ static void set(const char *k, char *v, int line) {
     }
 }
 
-static char loaded_path[MAX_PATH];   /* config_save writes back here; empty = no file was read */
+static char loaded_path[MAX_PATH];   /* config_save writes back here (made if missing: a fresh install has none) */
 
 void config_load(const char *path) {
-    FILE *f = fopen(path, "r");
-    if (!f) return;
     snprintf(loaded_path, sizeof loaded_path, "%s", path);
+    FILE *f = fopen(path, "r");
+    if (!f) { LOG("config: no %s yet (defaults; the menu creates it)\n", path); return; }
     char buf[512];
     int line = 0;
     while (fgets(buf, sizeof buf, f)) {
@@ -183,17 +183,23 @@ void config_load(const char *path) {
  * The whole file is read; each `key = value` line of a changed key is replaced
  * in place (comments, order, line endings and the other settings stay), a key
  * the file lacks is added at the end. The new text goes to wrc.ini.new, which
- * then replaces the file; on any error the file is left as it was. Only if a
- * wrc.ini was read at start-up: development runs without one keep it so. */
+ * then replaces the file; on any error the file is left as it was. If there is
+ * no wrc.ini yet (a fresh install), it is made with just the changed keys. */
 int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     if (nkeys <= 0) return 0;
-    if (!loaded_path[0]) { LOG("config: no wrc.ini was read, menu changes are not saved\n"); return 0; }
+    if (!loaded_path[0]) { LOG("config: no settings file name, menu changes are not saved\n"); return 0; }
     FILE *f = fopen(loaded_path, "rb");
-    if (!f) { LOG("config: cannot read %s, menu changes are not saved\n", loaded_path); return 0; }
-    fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
-    char *text = size >= 0 && size < (16 << 20) ? malloc((size_t)size + 1) : NULL;
-    size_t got = text ? fread(text, 1, (size_t)size, f) : 0;
-    fclose(f);
+    long size = 0; char *text = NULL; size_t got = 0; int creating = 0;
+    if (!f) {
+        DWORD e = GetFileAttributesA(loaded_path) == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+        if (e != ERROR_FILE_NOT_FOUND) { LOG("config: cannot read %s, menu changes are not saved\n", loaded_path); return 0; }
+        text = malloc(1); creating = 1;   /* no file yet: start from an empty one */
+    } else {
+        fseek(f, 0, SEEK_END); size = ftell(f); fseek(f, 0, SEEK_SET);
+        text = size >= 0 && size < (16 << 20) ? malloc((size_t)size + 1) : NULL;
+        got = text ? fread(text, 1, (size_t)size, f) : 0;
+        fclose(f);
+    }
     if (!text || got != (size_t)size) { free(text); LOG("config: cannot read %s, menu changes are not saved\n", loaded_path); return 0; }
     text[size] = 0;
     if (memchr(text, 0, (size_t)size)) {    /* UTF-16 or binary: the line walk below would cut it short */
@@ -229,7 +235,8 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     int ok = fflush(o) == 0 && !ferror(o);
     if (ok) ok = FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(o))) != 0;   /* on disk before it replaces the old file */
     ok = fclose(o) == 0 && ok;
-    if (ok) ok = MoveFileExA(tmp, loaded_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    /* a new file never replaces one that appeared since the check (a launcher or editor) */
+    if (ok) ok = MoveFileExA(tmp, loaded_path, (creating ? 0 : MOVEFILE_REPLACE_EXISTING) | MOVEFILE_WRITE_THROUGH) != 0;
     if (!ok) DeleteFileA(tmp);
     LOG(ok ? "config: menu settings written to %s\n" : "config: could not write %s, it is unchanged\n", loaded_path);
     return ok;

@@ -665,3 +665,55 @@ new barriers cost.
   halves from 0 (spu2 bt.gen); trans_h.pending counts completions (one
   handler call each, at most 2 halves per check). Not changed: a fragmented
   heap can still defeat the driver's half-of-free fallback (as on hardware).
+
+## Vulkan pipeline stalls and audio drift clicks (2026-12-04)
+- User logs: a ~1 s freeze at frame 1949 (menus): the driver made 10 draw
+  pipelines in one frame, 32-365 ms each. Now (gs_vk.c): a VkPipelineCache
+  is loaded from disc\vk_pipelines.bin and saved at exit; the keys used go to
+  vk_pipelines.bin.keys; a warm-up thread builds those keys plus 17 built-in
+  ones (menus + Monte Carlo, collected with VK_PIPE_KEYS_LOG=1) at start-up.
+  VK_PIPE_CACHE=0 turns it off, VK_PIPE_CACHE=<file> uses another file (test
+  runs should, so the user's cache is left alone). Checked: cold and warm runs
+  build all 17 before the game asks (no "new pipeline key" lines); shots
+  identical to OpenGL. On this PC the AMD driver's own cache already made the
+  builds 2 ms, so the freeze itself was not reproduced.
+- Audio: the drift correction skipped one frame in 256 when the backlog was
+  high (Codex: each skip is a waveform step). Now the audio thread plays the
+  ring at 65536+adj/65536 speed with linear interpolation, adj from the
+  backlog (+0.3% / -0.1% at most). Windowed 3000-frame run: 0 underruns, 455
+  frames played away (old: 2179 dropped); click-like spikes in SPU_OUT_RAW
+  136 -> 57 (scan: second difference > 12x local mean).
+- Frame-420 hitch (62 ms, user log): Codex points at the start-up swapchain /
+  GPU queue backlog; an OpenGL run had the same 60 ms at 420. Not fixed.
+- Codex findings (relayed from other sessions), fixed 2026-12-04:
+  pipeline cache is a 1<<15 table (no 512 limit, no dead handle at
+  capacity); a key the driver refuses is marked once and its draws are
+  skipped (pfail). IOP threads: TerminateThread (thbase 10) and
+  DeleteThread drop the thread's fiber (DeleteThread also frees its
+  stack), StartThread starts a fresh fiber: a reused slot used to resume the
+  old EVO_OPT4 movie feeder's continuation. wrc.ini is created by the menu
+  when missing (fresh install). Audio: a rejected waveOut header keeps its
+  slot; drift count is net source-minus-played frames; 64-bit interpolation.
+- Not fixed: skip_intro never works in WRC (the MH2 .PSS names are not on
+  this disc; WRC movies live inside DVD.DAT and are read through EVO_OPT4,
+  not the cdvd stream hook). Possible deadlock if a driver sends messages to
+  the window thread while the EE waits in gst_sync (unverified, Codex).
+  Present rectangle can lag a shrink by one frame (Codex, minor).
+- Second Codex round, fixed: DeleteThread on a live thread ends it (EVO_OPT4
+  clip stop deletes its sleeping refill worker; heap in use at the clip load
+  536,800 -> 520,416 bytes); WakeupThread rejects bad IDs (a late callback
+  passes -1); thread calls otherwise return kernel errors (-406/-407/-413/
+  -414); iop_reset clears event flags; pfail is one compare-exchange; menu
+  dirty marks clear only after a successful save and survive reopening.
+  Checked: both routes reach the stage, 34 shots identical to the reference,
+  windowed audio 0 underruns, 0 frames over 17 ms. Installed 2026-12-04.
+- Codex menu review, fixed 2026-12-04: the menu ignores pads while the
+  window is in the background (held buttons must be released after focus
+  returns; capture restarts); Start+Back counts only on one pad
+  (pad_menu_buttons2); capture and the resume check read only the pads the
+  menu owns (menu_slots); resume waits for triggers and sticks too
+  (pad_owned_active); a failed save makes Exit ask once more ("Settings NOT
+  saved") and window close ask in a message box (one at a time); a failed
+  menu bitmap is retried. Checked: MENU_TEST open/move/resume in a window,
+  route shots identical. NOT checked: the pad paths by hand (need a real
+  controller), and Codex did not review these (usage limit).

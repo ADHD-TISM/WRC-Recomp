@@ -119,29 +119,40 @@ static void rumble_stop_all(void) {
 /* menu.c: the raw XInput buttons of the first two pads (the menu reads them even
    with gamepad = 0 while it is open, so a pad can always leave it), and a stop
    for the motors while the game is paused */
-int pad_menu_buttons(void) {
+/* the XInput slots the menu owns: the players' pads, or slot 0 while it is open
+   with gamepad = 0; [1] is -1 when it would repeat [0] */
+static void menu_slots(int slot[2]) {
     extern volatile int g_menu_open;
-    if (!xi_tried) xi_load();
-    if (!xi_get) return 0;
-    int slot[2] = { -1, -1 };
+    slot[0] = slot[1] = -1;
     if (g_cfg.gamepad) { slot[0] = player_slot(0); slot[1] = player_slot(1); }
     else if (g_menu_open) slot[0] = 0;
+    if (slot[1] == slot[0]) slot[1] = -1;
+}
+/* per pad: b[0], b[1] the buttons of the menu's two pads (a chord such as
+   Start+Back is only one pad's, never two pads' merged: Codex) */
+int pad_menu_buttons2(int b2[2]) {
+    b2[0] = b2[1] = 0;
+    if (!xi_tried) xi_load();
+    if (!xi_get) return 0;
+    extern volatile int g_menu_open;
+    int slot[2]; menu_slots(slot);
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
        game is paused g_frame stands still, so an empty slot is tried once a
        second by the clock instead */
-    static DWORD retry_at[4]; static unsigned char waiting[4]; DWORD t = GetTickCount(); int b = 0;
+    static DWORD retry_at[4]; static unsigned char waiting[4]; DWORD t = GetTickCount();
     for (int k = 0; k < 2; k++) {
         int s = slot[k];
-        if (s < 0 || (k && s == slot[0])) continue;
+        if (s < 0) continue;
         /* paused: a slot whose read failed waits a second (the difference is only taken
            while waiting, 1 s from the failure, so the 49.7-day tick wrap cannot block it) */
         if (g_menu_open ? waiting[s] && (int)(t - retry_at[s]) < 0 : !xi_present[s]) continue;
         xi_state x;
-        if (xi_get((DWORD)s, &x) == 0) { b |= x.g.buttons; waiting[s] = 0; }
+        if (xi_get((DWORD)s, &x) == 0) { b2[k] = x.g.buttons; waiting[s] = 0; }
         else { waiting[s] = 1; retry_at[s] = t + 1000; }
     }
-    return b;
+    return b2[0] | b2[1];
 }
+int pad_menu_buttons(void) { int b2[2]; return pad_menu_buttons2(b2); }
 void pad_rumble_stop(void) { rumble_stop_all(); }
 
 /* newest motor values the game DMA'd for a port: large << 8 | small (0 = off) */
@@ -320,9 +331,11 @@ int pad_capture(void) {
     if (!xi_tried) xi_load();
     if (!xi_get) return PS_NONE;
     int best = PS_NONE, bv = 0;
-    for (DWORD s = 0; s < 2; s++) {
+    int slot[2]; menu_slots(slot);   /* only the pads the menu owns (Codex: a disabled second pad could bind) */
+    for (int k = 0; k < 2; k++) {
+        if (slot[k] < 0) continue;
         xi_state x;
-        if (xi_get(s, &x) != 0) continue;
+        if (xi_get((DWORD)slot[k], &x) != 0) continue;
         u8 v[PS_N]; pad_sources(&x, v);
         for (int k = 1; k < PS_N; k++) {
             int need = (k == PS_LT || k == PS_RT || k >= PS_LSU) ? 160 : 1;
@@ -331,6 +344,23 @@ int pad_capture(void) {
         if (best) break;
     }
     return best;
+}
+
+/* menu.c (closing): 1 while any input of the menu's pads is past its press
+   threshold, triggers and stick directions included, so a held input (a trigger
+   just bound to the throttle, say) does not reach the game on resume */
+int pad_owned_active(void) {
+    if (!xi_tried) xi_load();
+    if (!xi_get) return 0;
+    int slot[2]; menu_slots(slot);
+    for (int k = 0; k < 2; k++) {
+        if (slot[k] < 0) continue;
+        xi_state x;
+        if (xi_get((DWORD)slot[k], &x) != 0) continue;
+        u8 v[PS_N]; pad_sources(&x, v);
+        for (int s = 1; s < PS_N; s++) if (v[s] >= press_threshold(s)) return 1;
+    }
+    return 0;
 }
 
 /* ---- the DMA'd frame ------------------------------------------------------- */

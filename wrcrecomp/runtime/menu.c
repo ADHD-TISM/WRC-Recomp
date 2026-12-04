@@ -23,7 +23,7 @@ void gsgl_recheck_vsync(void);
 void gsgl_request_scale(int s);
 int gsgl_scale(void);
 void gs_present_again(void);
-int pad_menu_buttons(void);
+int pad_menu_buttons(void); int pad_menu_buttons2(int b2[2]); int pad_owned_active(void);
 void pad_rumble_stop(void);
 int config_save(const char *const *keys, const char *const *vals, int n);
 int ws_active(void);
@@ -71,7 +71,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_PAD: snprintf(out, n, "%s", g_cfg.gamepad ? "On" : "Off"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "Off" : g_cfg.pad2 == 2 ? "First gamepad" : "Second gamepad"); break;
-    case IT_EXIT: snprintf(out, n, "%s", exit_armed ? "Press again to exit" : ""); break;
+    case IT_EXIT: snprintf(out, n, "%s", exit_armed == 2 ? "Settings NOT saved: press again to exit" : exit_armed ? "Press again to exit" : ""); break;
     }
 }
 
@@ -154,7 +154,13 @@ void menu_render(u32 *pix) {
         BITMAPINFO bi = { 0 };
         bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
         bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-        bmp = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        bmp = mdc ? CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0) : NULL;
+        if (!bmp || !bits) {   /* no bitmap (out of memory): blank this time, try again next time (Codex) */
+            if (bmp) DeleteObject(bmp);
+            if (mdc) DeleteDC(mdc);
+            mdc = NULL; bmp = NULL; bits = NULL;
+            memset(pix, 0, (size_t)w * h * 4); return;
+        }
         SelectObject(mdc, bmp);
         f_big = CreateFontA(-40, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
         f_norm = CreateFontA(-26, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
@@ -271,8 +277,12 @@ int menu_on_key(WPARAM vk, LPARAM l) {
 #define XB_Y 0x8000
 static int pad_prev;
 static DWORD repeat_at;
+#define CHORD(x) (((x) & (XB_BACK | XB_START)) == (XB_BACK | XB_START))
 static int pad_actions(int *out, int max) {
-    int b = pad_menu_buttons(), n = 0, now = b & ~pad_prev;
+    /* in the background the pads belong to another program: nothing counts, and
+       everything held then must be released before it counts again (Codex) */
+    if (!gsgl_has_focus()) { pad_prev = 0xffff; repeat_at = GetTickCount() + 350; return 0; }
+    int b2[2], b = pad_menu_buttons2(b2), n = 0, now = b & ~pad_prev;
     DWORD t = GetTickCount();
     int dirs = b & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT);
     if (now & dirs) repeat_at = t + 350;
@@ -284,13 +294,13 @@ static int pad_actions(int *out, int max) {
     if (now & XB_RIGHT && n < max) out[n++] = A_RIGHT;
     if (now & XB_A && n < max) out[n++] = A_OK;
     if (now & XB_Y && page && n < max) out[n++] = A_CLEAR;
-    if ((now & XB_B || ((b & (XB_BACK | XB_START)) == (XB_BACK | XB_START) && now & (XB_BACK | XB_START))) && n < max) out[n++] = A_BACK;
+    if ((now & XB_B || ((CHORD(b2[0]) || CHORD(b2[1])) && now & (XB_BACK | XB_START))) && n < max) out[n++] = A_BACK;
     return n;
 }
 
 static int held_any(void) {
     int b = pad_menu_buttons() & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT | XB_START | XB_BACK | XB_A | XB_B);
-    if (b) return 1;
+    if (b || pad_owned_active()) return 1;   /* any pad input the game would see, triggers and sticks too */
     if (!gsgl_has_focus()) return 0;
     static const int vk[] = { VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_BACK };
     for (unsigned k = 0; k < sizeof vk / sizeof vk[0]; k++) if (GetAsyncKeyState(vk[k]) & 0x8000) return 1;
@@ -310,13 +320,17 @@ int menu_save_pending(void) {
         if (!dirty[i] || !ini_key[i]) continue;
         ini_value(i, buf[nk], sizeof buf[nk]);
         keys[nk] = ini_key[i]; vals[nk] = buf[nk]; nk++;
-        dirty[i] = 0;
     }
     if (map_dirty) {   /* every binding: the file then holds the whole layout */
         for (int b = 0; b < CFG_NKEYS; b++) { cfg_pad_value(b, buf[nk], sizeof buf[nk]); keys[nk] = cfg_pad_key(b); vals[nk] = buf[nk]; nk++; }
+    }
+    if (!nk) return 0;
+    int ok = config_save(keys, vals, nk);
+    if (ok) {   /* clear the marks only once written: a failed save is tried again at the next close (Codex) */
+        for (int i = 0; i < IT_N; i++) if (ini_key[i]) dirty[i] = 0;
         map_dirty = 0;
     }
-    return nk ? config_save(keys, vals, nk) : 0;
+    return ok ? 1 : -1;   /* 1 saved, 0 nothing to save, -1 the save failed */
 }
 
 /* one action on the remap page; returns 1 to leave the page */
@@ -342,8 +356,9 @@ static int remap_action(int a) {
 
 /* capture: wait until nothing is held, then take the first input pressed (8 s at most) */
 static void capture_step(void) {
-    int s = pad_capture();
     if (GetTickCount() - capture_t > 8000) { capture = 0; LOG("menu: binding timed out\n"); return; }
+    if (!gsgl_has_focus()) { capture = 1; return; }   /* in the background: take nothing, and wait for neutral again */
+    int s = pad_capture();
     if (capture == 1) { if (!s) capture = 2; return; }
     if (!s) return;
     int b = sel2 - RM_FIRST;
@@ -362,7 +377,7 @@ static void run_menu(void) {
     g_menu_open = 1;
     pad_rumble_stop();
     sel = IT_RESUME; exit_armed = 0; nkeys = 0; page = 0; capture = 0;
-    memset(dirty, 0, sizeof dirty);
+    /* dirty marks are kept: a save that failed at the last close is tried again (Codex) */
     snapshot();                             /* the panel is ready before it shows */
     g_menu_visible = 1;
     pad_prev = pad_menu_buttons();          /* the buttons that opened it are not presses */
@@ -394,7 +409,11 @@ static void run_menu(void) {
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_REMAP) { page = 1; sel2 = RM_FIRST; }
                 else if (sel == IT_EXIT) {
-                    if (exit_armed) { LOG("menu: exit\n"); menu_save_pending(); pad_rumble_stop(); exit(0); }
+                    /* a failed save is shown first; a second press after that exits anyway (Codex) */
+                    if (exit_armed) {
+                        if (exit_armed == 1 && menu_save_pending() < 0) { exit_armed = 2; LOG("menu: settings not saved, exit asked again\n"); break; }
+                        LOG("menu: exit\n"); pad_rumble_stop(); exit(0);
+                    }
                     exit_armed = 1;
                 } else change(sel, 1);
                 break;
@@ -405,7 +424,7 @@ static void run_menu(void) {
         Sleep(16);
     }
     g_menu_visible = 0;
-    int saved = menu_save_pending();
+    int saved = menu_save_pending() > 0;
     /* keys or buttons still held would reach the game: wait for them to go (1.5 s at most) */
     DWORD t0 = GetTickCount();
     while (held_any() && GetTickCount() - t0 < 1500) { gsgl_pump(); gs_present_again(); Sleep(16); }
@@ -445,13 +464,14 @@ void menu_vsync(void) {
     if (ntest < 0) test_load();
     if (ntest > 0 && g_frame == test_at) open_request = 1;
     if (g_turbo_cli || !gsgl_window_shown()) return;
-    int b = pad_menu_buttons();
+    int b2[2]; pad_menu_buttons2(b2);
     static int combo_prev;
-    int combo = (b & (XB_BACK | XB_START)) == (XB_BACK | XB_START);
+    /* one pad's Start+Back, and only while the window has focus (Codex) */
+    int combo = gsgl_has_focus() && (CHORD(b2[0]) || CHORD(b2[1]));
     if (combo && !combo_prev) open_request = 1;
     combo_prev = combo;
     if (!open_request) return;
     open_request = 0;
     run_menu();
-    combo_prev = (pad_menu_buttons() & (XB_BACK | XB_START)) == (XB_BACK | XB_START);
+    pad_menu_buttons2(b2); combo_prev = CHORD(b2[0]) || CHORD(b2[1]);
 }
