@@ -25,7 +25,7 @@ typedef struct {
     int scale;             /* internal resolution 1..4 (0 = leave the command line's) */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* borderless on the chosen monitor */
-    int skip_intro;         /* 1 = press Start for the player during the boot movies */
+    int skip_intro;         /* 1 = press X for the player during the intro movie */
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */
     int stretch;            /* 1 = fill the window instead of 4:3 */
     int smooth;             /* 1 = linear filter when enlarging, 0 = nearest */

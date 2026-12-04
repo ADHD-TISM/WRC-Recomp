@@ -161,7 +161,13 @@ static void ring_done(ring_t *r, u32 size) {
 }
 
 /* ---- EE side ------------------------------------------------------------------ */
-static void ee_wait(void) { ring_wait_space(&r1); }
+/* EE time spent waiting for the graphics thread (kernel.c's slow-frame report) */
+volatile u64 g_ee_gs_wait_ticks;
+static void ee_wait(void) {
+    LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
+    ring_wait_space(&r1);
+    QueryPerformanceCounter(&b); g_ee_gs_wait_ticks += (u64)(b.QuadPart - a.QuadPart);
+}
 static void put(u32 type, u32 a, u32 b, const void *data, u32 len) {
     ring_put(&r1, type, a, b, data, len);
     n_cmds++; n_bytes += sizeof(cmd_t) + ((len + 15) & ~15u);

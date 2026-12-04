@@ -694,9 +694,7 @@ new barriers cost.
   old EVO_OPT4 movie feeder's continuation. wrc.ini is created by the menu
   when missing (fresh install). Audio: a rejected waveOut header keeps its
   slot; drift count is net source-minus-played frames; 64-bit interpolation.
-- Not fixed: skip_intro never works in WRC (the MH2 .PSS names are not on
-  this disc; WRC movies live inside DVD.DAT and are read through EVO_OPT4,
-  not the cdvd stream hook).
+- skip_intro: see "Skip intro" below (fixed 2026-12-04).
   Present rectangle can lag a shrink by one frame (Codex, minor).
 - Second Codex round, fixed: DeleteThread on a live thread ends it (EVO_OPT4
   clip stop deletes its sleeping refill worker; heap in use at the clip load
@@ -730,3 +728,20 @@ new barriers cost.
   slow frames. The old exe did not hang on this AMD driver either (the
   fix is for other drivers), but it showed a 158 ms frame at 1954 where
   the new one (pipeline warm-up) has none: the user's freeze spot.
+
+## Skip intro and slow-frame report (2026-12-04)
+- Boot (user's save): BAM logo 120-240, Evolution 300-540, WRC title +
+  legal 600-900, intro movie from ~1000 (EVO_OPT4 streams DVD.DAT sectors
+  187594..202475; the game reads its head once at ~148). X ends the intro
+  (Start does not); the logos cannot be skipped. skip_intro (wrc.ini, menu
+  "Skip intro movie") holds X 6 frames once the intro has streamed 20
+  frames and 5 reads; retries after 90 frames, 3 at most; never presses
+  outside the movie. Checked turbo and real time: X at 1051, main menu by
+  1080, menu left alone after. The MH2 .PSS / g_boot_stream code is gone.
+- WRC_SET="key=value;..." (env, tests): settings on top of wrc.ini, never
+  saved. CD_LOG=1: every IOP disc read with its frame.
+- Frame-420 hitch (62 ms, one user log): not reproduced (windowed runs
+  worst 4-9 ms; the user's other log has none). Any frame over 40 ms now
+  logs one line (20 max): "frames: slow frame N: X ms (waiting for
+  graphics, disc reads, Vulkan pipeline builds, other)". Example (turbo
+  stage load): 44.2 ms, 42.6 waiting for graphics.

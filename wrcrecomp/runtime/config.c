@@ -160,10 +160,22 @@ static void set(const char *k, char *v, int line) {
 
 static char loaded_path[MAX_PATH];   /* config_save writes back here (made if missing: a fresh install has none) */
 
+/* WRC_SET="key=value;key=value" (tests): settings on top of wrc.ini, never written to it */
+static void config_env(void) {
+    const char *e = getenv("WRC_SET");
+    if (!e || !*e) return;
+    char buf[1024]; snprintf(buf, sizeof buf, "%s", e);
+    for (char *t = strtok(buf, ";"); t; t = strtok(NULL, ";")) {
+        char *eq = strchr(t, '=');
+        if (!eq) continue;
+        *eq = 0; set(trim(t), trim(eq + 1), 0);
+    }
+    LOG("config: WRC_SET %s\n", e);
+}
 void config_load(const char *path) {
     snprintf(loaded_path, sizeof loaded_path, "%s", path);
     FILE *f = fopen(path, "r");
-    if (!f) { LOG("config: no %s yet (defaults; the menu creates it)\n", path); return; }
+    if (!f) { LOG("config: no %s yet (defaults; the menu creates it)\n", path); config_env(); return; }
     char buf[512];
     int line = 0;
     while (fgets(buf, sizeof buf, f)) {
@@ -177,6 +189,7 @@ void config_load(const char *path) {
     }
     fclose(f);
     LOG("config: read %s\n", path);
+    config_env();
 }
 
 /* The in-game menu (menu.c) changed these settings: write them into wrc.ini.

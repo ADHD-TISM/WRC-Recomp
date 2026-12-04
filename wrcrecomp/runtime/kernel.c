@@ -180,6 +180,18 @@ static void frame_stat(double ms) {
         fr_worst[k] = ms; fr_worst_at[k] = g_frame; break;
     }
     if (g_log_frames && ms > 17) LOG("frames: frame %llu took %.1f ms\n", (unsigned long long)g_frame, ms);
+    {   /* a slow frame explains itself in wrc.log (20 at most): where its time went */
+        extern volatile u64 g_ee_gs_wait_ticks, g_cd_read_ticks; extern double vkd_pipe_ms(void); extern int g_vkdev;
+        static u64 w0, c0; static double p0; static int nslow;
+        u64 w = g_ee_gs_wait_ticks, c = g_cd_read_ticks; double p = g_vkdev ? vkd_pipe_ms() : 0;
+        if (ms > 40 && nslow < 20) {
+            nslow++;
+            double f = 1000.0 / perf_freq.QuadPart;
+            LOG("frames: slow frame %llu: %.1f ms (waiting for graphics %.1f, disc reads %.1f, Vulkan pipeline builds %.1f, other %.1f)\n",
+                (unsigned long long)g_frame, ms, (w - w0) * f, (c - c0) * f, p - p0, ms - (w - w0) * f - (c - c0) * f);
+        }
+        w0 = w; c0 = c; p0 = p;
+    }
 }
 
 int g_pace_restart;   /* menu.c: the game was paused; the next frame is not timed */

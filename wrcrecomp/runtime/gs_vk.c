@@ -684,6 +684,7 @@ static VkFramebuffer framebuffer(dtex c, dtex z) {
     return fb;
 }
 static double t_pipe_ms;   /* time spent making draw pipelines on the GS thread */
+double vkd_pipe_ms(void) { return t_pipe_ms; }   /* kernel.c's slow-frame report (read racily: a hint) */
 /* Draw pipelines. The driver needs 30-370 ms for a new one (AMD), and a menu
  * screen needing ten new ones froze for a second. So:
  *  - a VkPipelineCache is loaded from vk_pipelines.bin and saved at exit

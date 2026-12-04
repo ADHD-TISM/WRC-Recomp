@@ -215,29 +215,27 @@ static u8 stick(int neg, int pos) { return neg && !pos ? 0x00 : pos && !neg ? 0x
 
 static void gamepad_in(pad_in *p, const xi_state *x);
 
-/* skip_intro: the boot movies end when Start is pressed, so while one of them
-   plays (cdvd.c: its CD stream is open, g_boot_stream) player 1's Start is
-   pulsed, 4 frames down, 4 up. When the stream of INTRO.PSS, the last boot
-   movie, stops, intro mode ends for good, so later movies and the title are
-   left alone. */
-static int intro_movie = -1;   /* -1 boot, 1 intro movie open, 0 intro over */
-static int intro_last;         /* the open movie is INTRO.PSS */
-static u64 intro_opened;       /* frame the open movie was opened */
-void pad_movie_opened(const char *nm) {
-    if (g_log_pad) LOG("pad: movie %s opened at frame %llu\n", nm, (unsigned long long)g_frame);
-    if (intro_movie == 0) return;
-    const char *b = strrchr(nm, '\\'); b = b ? b + 1 : nm;
-    /* Mat Hoffman 2's boot movies: Activision O2, Rainbow Studios, the intro (cdvd.c names them) */
-    if (!_strnicmp(b, "ACTIVIS.PSS", 11) || !_strnicmp(b, "RAINBOW.PSS", 11) || !_strnicmp(b, "INTRO.PSS", 9)) {
-        intro_movie = 1; intro_last = !_strnicmp(b, "INTRO.PSS", 9); intro_opened = g_frame;
-    } else intro_movie = 0;
-}
+/* skip_intro: WRC's intro movie ends on X (Start does nothing; the BAM and
+   Evolution logos cannot be skipped). While its sectors are being read
+   (iop.c sets g_intro_read_frame) and it has played 20 frames, player 1's X
+   is held 6 frames, once; if the movie still plays 90 frames later, once
+   more (3 tries). X is never pressed outside the movie, so the main menu
+   behind it is not selected. Returns the buttons to add. */
+volatile u64 g_intro_read_frame, g_intro_reads;
 static int intro_press(void) {
-    extern int g_boot_stream;
-    if (intro_movie != 1) return 0;
-    if (g_boot_stream) return g_cfg.skip_intro && g_frame - intro_opened > 3 && (g_frame & 4);
-    if (intro_last) intro_movie = 0;             /* the intro's stream stopped: the boot movies are over */
-    return 0;
+    static u64 seen, reads0, pressed; static int tries;
+    if (!g_cfg.skip_intro || tries >= 3) return 0;
+    u64 last = g_intro_read_frame;
+    if (!last || g_frame - last > 30) { seen = 0; return 0; }   /* not playing */
+    if (!seen) { seen = g_frame; reads0 = g_intro_reads; }
+    /* playing = still being streamed: the game reads its first sectors once at
+       boot (2 reads, frame ~148, during the logos), the movie itself every few frames */
+    if (g_frame - seen < 20 || g_intro_reads - reads0 < 5) return 0;
+    if (!pressed || g_frame - pressed > 90) {
+        pressed = g_frame; tries++;
+        if (g_log_pad || tries == 1) LOG("pad: skip_intro presses X at frame %llu\n", (unsigned long long)g_frame);
+    }
+    return g_frame - pressed < 6 ? B_CROSS : 0;
 }
 
 /* one player's input; returns whether that player's pad is plugged in */
@@ -269,7 +267,7 @@ static int read_host(int port, pad_in *p) {
     }
 
     if (g_cfg.gamepad && g_cfg.pad2 != 2 && xi_read(0, &x)) gamepad_in(p, &x);
-    if (intro_press()) p->buttons |= B_START;
+    p->buttons |= (u16)intro_press();
     return 1;
 }
 

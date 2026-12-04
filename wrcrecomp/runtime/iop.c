@@ -314,7 +314,21 @@ static void guest_printf(u32 fmt_addr, int first_arg) {
 }
 
 /* ---- CD/DVD ---------------------------------------------------------------- */
+/* host time spent reading the disc image (kernel.c's slow-frame report) */
+volatile u64 g_cd_read_ticks;
+static int cd_read_body(u32 lsn, u32 count, u32 dst);
 static int cd_read(u32 lsn, u32 count, u32 dst) {
+    LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
+    int r = cd_read_body(lsn, count, dst);
+    QueryPerformanceCounter(&b); g_cd_read_ticks += (u64)(b.QuadPart - a.QuadPart);
+    return r;
+}
+static int cd_read_body(u32 lsn, u32 count, u32 dst) {
+    { static int lg = -1; if (lg < 0) lg = getenv("CD_LOG") != 0;   /* CD_LOG=1: every IOP disc read with its frame */
+      if (lg) LOG("cd: read lsn %u x%u frame %llu\n", lsn, count, (unsigned long long)g_frame); }
+    /* the intro movie (inside DVD.DAT, SLUS-20419 v1.00: sectors 187594..202475, read by
+       EVO_OPT4's stream): pad.c's skip_intro presses X while it plays */
+    { extern volatile u64 g_intro_read_frame, g_intro_reads; if (lsn + count > 187594 && lsn < 202476) { g_intro_read_frame = g_frame; g_intro_reads++; } }
     if (!disc_image) {
         disc_image = fopen(g_disc_image, "rb");
         if (!disc_image) { LOG("iop: cannot open disc image %s\n", g_disc_image); exit(1); }
