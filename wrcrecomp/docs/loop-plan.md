@@ -93,7 +93,7 @@ or full screen on Vulkan:
    rally, and check the save.
 3. **Two player mode** (DONE pass 5: track type stage and super special, P1/P2 car and driver, split screen; both drive; clean logs. Route: main menu down x3, X; PAD2_SCRIPT for player 2): start it with a second scripted pad and check the
    split screen.
-4. **Replays and other menu screens**: Options, Extras, the memory card
+4. **Replays and other menu screens** (pass 6: Options (graphics/sound/control/position), Memory card (load game: 5 empty slots, correct for the user's card), Extras (view replay empty, high scores, movies play with clean sound) all fine. Left: replays and saving need a finished stage, item 2. Menus need about 50 frames between presses.): Options, Extras, the memory card
    screen, replays after a stage.
 5. **Destination alpha test (GS DATE)** (measured: one alpha-only kind on
    Monaco, likely invisible; see docs/gs-date-design.md. Cross-check other
@@ -101,7 +101,7 @@ or full screen on Vulkan:
    supported" is logged in every run, the menus included. Find what draws
    with DATE, whether it looks wrong, and implement it (it needs the
    destination alpha in the shader).
-6. **Widescreen in 3D** (status P0 #5: no 3D hook yet).
+6. **Widescreen in 3D** (the game has its own Options > Graphics > widescreen setting: check it first; it may only need the right 16:9 presentation) (status P0 #5: no 3D hook yet).
 7. **Crash handling** (P0 #15): a crash dialog, a minidump, and the log
    path shown.
 8. **Long play stability**: a 30-minute real-time run on a stage loop
@@ -156,3 +156,6 @@ or full screen on Vulkan:
 - 2026-12-04, pass 5 (item 3): two-player stage (Monaco) and super-special
   races run in split screen with both scripted pads; no new VU1 programs,
   fallbacks or heap failures. No code change.
+- 2026-12-04, pass 6 (item 4): Options, Memory card, Extras (replays list,
+  high scores, movies) render and work; the movie sound is clean. No code
+  change. Next: widescreen (the game has a native option).
