@@ -847,8 +847,13 @@ static void pipe_cache_save(void) {
         }
         free(d);
     }
-    LONG n = npc;
-    if (n > pipe_keys_loaded) {   /* new keys this run: write all of them */
+    int changed = 0;   /* a key not in the file (equal counts can hide one: a saved key failed, a new one worked; Codex) */
+    { u8 *inf = calloc(NKEY, 1);
+      if (inf) { for (int i = 0; i < n_file_keys; i++) inf[file_keys[i]] = 1;
+                 for (u32 k = 0; k < NKEY && !changed; k++) if (ptab[k] && !inf[k]) changed = 1;
+                 free(inf); }
+      else changed = npc > pipe_keys_loaded; }
+    if (changed) {   /* write all of them */
         char kf[530], kt[600]; snprintf(kf, sizeof kf, "%s.keys", pipe_file); snprintf(kt, sizeof kt, "%s.%lu.tmp", kf, (unsigned long)GetCurrentProcessId());
         FILE *f = fopen(kt, "w");
         if (f) {

@@ -750,3 +750,24 @@ new barriers cost.
   and clamps it (Codex). Resize test clean.
 - Codex review request for all of 2026-12-04: docs/codex-review-2026-12-04.md
   (parts 5-7 not reviewed yet: Codex usage limit).
+- Codex review of docs/codex-review-2026-12-04.md (all parts), fixed:
+  WM_CLOSE only marks; gsgl_pump runs the close at a safe point (it could
+  arrive as a sent message inside a GS wait, and exit's atexit gst_sync
+  would wait on that same thread); a failed save's warning stops further
+  presses that pass; d-pad repeat needs a fresh press while focused;
+  WRC_SET split without strtok (bindings use strtok); skip_intro holds the
+  last try 6 frames and latches done once the intro stops (no attract
+  replay presses); the menu label is "On"; a failed menu bitmap bumps the
+  version so the renderer asks again; the pipeline key list is written when
+  any key is new, not only when the count grew.
+- Not fixed (rare or test-only, noted): WRC_SET pad bindings get saved if
+  the user then remaps; two instances' first saves can race on
+  wrc.ini.new; a chord split across two pads can miss an edge; a stick
+  under the press threshold reaches the game on resume; an ini volume
+  sets SPU_VOLUME before WRC_SET can; slow-frame deltas around boot and
+  pauses; full-ring EE waits and EE-side CD RPC reads are not in the
+  report's categories; one stretched present on an aspect-changing resize;
+  a rejected waveOut buffer still counts toward the backlog once.
+- Slow-frame report in a resize test: 74.5 ms, 71.8 waiting for graphics
+  during a swapchain rebuild. The user's frame-420 hitch matches the first
+  swapchain made when the window appears (likely the same, not proven).

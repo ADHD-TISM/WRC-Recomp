@@ -70,7 +70,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD: snprintf(out, n, "%s", g_cfg.gamepad ? "On" : "Off"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
-    case IT_SKIP: snprintf(out, n, "%s", g_cfg.skip_intro ? "On (next start)" : "Off"); break;
+    case IT_SKIP: snprintf(out, n, "%s", g_cfg.skip_intro ? "On" : "Off"); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "Off" : g_cfg.pad2 == 2 ? "First gamepad" : "Second gamepad"); break;
     case IT_EXIT: snprintf(out, n, "%s", exit_armed == 2 ? "Settings NOT saved: press again to exit" : exit_armed ? "Press again to exit" : ""); break;
     }
@@ -161,7 +161,7 @@ void menu_render(u32 *pix) {
             if (bmp) DeleteObject(bmp);
             if (mdc) DeleteDC(mdc);
             mdc = NULL; bmp = NULL; bits = NULL;
-            memset(pix, 0, (size_t)w * h * 4); return;
+            memset(pix, 0, (size_t)w * h * 4); touched(); return;   /* a new version: the renderer asks again (Codex) */
         }
         SelectObject(mdc, bmp);
         f_big = CreateFontA(-40, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
@@ -279,16 +279,18 @@ int menu_on_key(WPARAM vk, LPARAM l) {
 #define XB_Y 0x8000
 static int pad_prev;
 static DWORD repeat_at;
+static int rep_armed;   /* a direction was pressed (an edge) while focused: only then does holding repeat (Codex) */
 #define CHORD(x) (((x) & (XB_BACK | XB_START)) == (XB_BACK | XB_START))
 static int pad_actions(int *out, int max) {
     /* in the background the pads belong to another program: nothing counts, and
        everything held then must be released before it counts again (Codex) */
-    if (!gsgl_has_focus()) { pad_prev = 0xffff; repeat_at = GetTickCount() + 350; return 0; }
+    if (!gsgl_has_focus()) { pad_prev = 0xffff; rep_armed = 0; repeat_at = GetTickCount() + 350; return 0; }
     int b2[2], b = pad_menu_buttons2(b2), n = 0, now = b & ~pad_prev;
     DWORD t = GetTickCount();
     int dirs = b & (XB_UP | XB_DOWN | XB_LEFT | XB_RIGHT);
-    if (now & dirs) repeat_at = t + 350;
-    else if (dirs && (int)(t - repeat_at) >= 0) { now |= dirs; repeat_at = t + 110; }
+    if (now & dirs) { repeat_at = t + 350; rep_armed = 1; }
+    else if (!dirs) rep_armed = 0;
+    else if (rep_armed && (int)(t - repeat_at) >= 0) { now |= dirs; repeat_at = t + 110; }
     pad_prev = b;
     if (now & XB_UP && n < max) out[n++] = A_UP;
     if (now & XB_DOWN && n < max) out[n++] = A_DOWN;
@@ -368,7 +370,7 @@ static void capture_step(void) {
     LOG("menu: %s -> %s\n", cfg_control_label(b), cfg_source_name(s));
     capture = 0;
     if (sel2 + 1 < RM_N) sel2++;              /* on to the next control */
-    pad_prev = 0xffff;                        /* the press is not a menu action: wait for its release */
+    pad_prev = 0xffff; rep_armed = 0;         /* the press is not a menu action: wait for its release */
 }
 
 static int ntest;              /* MENU_TEST, below */
@@ -413,7 +415,9 @@ static void run_menu(void) {
                 else if (sel == IT_EXIT) {
                     /* a failed save is shown first; a second press after that exits anyway (Codex) */
                     if (exit_armed) {
-                        if (exit_armed == 1 && menu_save_pending() < 0) { exit_armed = 2; LOG("menu: settings not saved, exit asked again\n"); break; }
+                        if (exit_armed == 1 && menu_save_pending() < 0) {   /* show it before any further press counts (Codex) */
+                            exit_armed = 2; LOG("menu: settings not saved, exit asked again\n"); n = 0; break;
+                        }
                         LOG("menu: exit\n"); pad_rumble_stop(); exit(0);
                     }
                     exit_armed = 1;

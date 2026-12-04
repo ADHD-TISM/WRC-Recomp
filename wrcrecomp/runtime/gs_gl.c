@@ -209,6 +209,7 @@ static void set_fullscreen(HWND h, int on) {
 }
 
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
+static volatile int close_pending;   /* WM_CLOSE seen; gsgl_pump acts on it */
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_KEYDOWN:
@@ -216,18 +217,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (menu_on_key(w, l)) return 0;   /* Esc opens the in-game menu; while open it takes the keys */
         break;
     case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { set_fullscreen(h, !is_full); return 0; } break;
-    case WM_CLOSE: {   /* settings changed in an open menu are kept; a failed save asks first (Codex) */
-        static int asking;   /* the box pumps messages: a second close while it is up is ignored */
-        if (asking) return 0;
-        LOG("gs: window closed\n");
-        if (menu_save_pending() < 0) {
-            asking = 1;
-            int r = MessageBoxA(h, "Your menu settings could not be saved to wrc.ini.\n\nClose the game anyway?", "WRC",
-                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
-            asking = 0;
-            if (r != IDYES) { LOG("gs: close cancelled (settings not saved)\n"); return 0; }
-        }
-        exit(0); }
+    case WM_CLOSE:   /* handled by gsgl_pump: this message can arrive while the EE waits for the
+                        graphics thread (a sent message), where exit()'s atexit gst_sync would wait for
+                        that same thread (Codex) */
+        close_pending = 1; return 0;
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     }
@@ -264,9 +257,25 @@ void gsgl_request_scale(int s) { scale_req = s; }
 int gsgl_scale(void) { return scale_req ? scale_req : S; }
 int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; }
 
+/* the window's close, at a safe point (the EE between frames or in the menu loop):
+   settings changed in an open menu are kept; a failed save asks first (Codex) */
+static void handle_close(void) {
+    static int asking;   /* the box pumps messages: a second close while it is up is ignored */
+    if (asking) return;
+    LOG("gs: window closed\n");
+    if (menu_save_pending() < 0) {
+        asking = 1;
+        int r = MessageBoxA(wnd, "Your menu settings could not be saved to wrc.ini.\n\nClose the game anyway?", "WRC",
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+        asking = 0;
+        if (r != IDYES) { LOG("gs: close cancelled (settings not saved)\n"); return; }
+    }
+    exit(0);
+}
 void gsgl_pump(void) {
     MSG m;
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+    if (close_pending) { close_pending = 0; handle_close(); }
 }
 
 /* ---- GL objects -------------------------------------------------------------- */

@@ -223,10 +223,14 @@ static void gamepad_in(pad_in *p, const xi_state *x);
    behind it is not selected. Returns the buttons to add. */
 volatile u64 g_intro_read_frame, g_intro_reads;
 static int intro_press(void) {
-    static u64 seen, reads0, pressed; static int tries;
-    if (!g_cfg.skip_intro || tries >= 3) return 0;
+    static u64 seen, reads0, pressed; static int tries, done;
+    if (pressed && g_frame - pressed < 6) return B_CROSS;   /* a press is held its 6 frames, the last one too (Codex) */
+    if (!g_cfg.skip_intro || done || tries >= 3) return 0;
     u64 last = g_intro_read_frame;
-    if (!last || g_frame - last > 30) { seen = 0; return 0; }   /* not playing */
+    if (!last || g_frame - last > 30) {   /* not playing */
+        if (pressed) { done = 1; LOG("pad: skip_intro done (the intro stopped)\n"); }   /* never again this run, e.g. an attract replay (Codex) */
+        seen = 0; return 0;
+    }
     if (!seen) { seen = g_frame; reads0 = g_intro_reads; }
     /* playing = still being streamed: the game reads its first sectors once at
        boot (2 reads, frame ~148, during the logos), the movie itself every few frames */
