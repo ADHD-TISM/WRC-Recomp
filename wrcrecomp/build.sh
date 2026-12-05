@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build wrc.exe: generated EE code (gen/) + runtime. Objects cached in build/.
+# JOBS=<n> compiles n files at once (default 16; fewer when memory is short).
 set -e
 cd "$(dirname "$0")"
 CC=${CC:-clang}
@@ -14,7 +15,7 @@ compile() {
 }
 export -f compile 2>/dev/null || true
 export CC CFLAGS
-ls gen/*.c gen_iop/*.c gen_vu/*.c runtime/*.c | xargs -P 16 -I{} sh -c '
+ls gen/*.c gen_iop/*.c gen_vu/*.c runtime/*.c | xargs -P ${JOBS:-16} -I{} sh -c '
   src={}; obj=build/obj/$(echo "$src" | tr "/" "_" | sed "s/\.c$/.o/")
   if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ] || [ runtime/ee.h -nt "$obj" ] || [ runtime/rt.h -nt "$obj" ] || [ runtime/iop.h -nt "$obj" ] || { case "$src" in runtime/*) [ runtime/config.h -nt "$obj" ] || [ runtime/gs.h -nt "$obj" ];; *) false;; esac; } || { [ "$src" = runtime/vu.c ] && [ -f gen_vu/vu1_rec.h ] && [ gen_vu/vu1_rec.h -nt "$obj" ]; } || { case "$src" in runtime/vu.c|gen_vu/*) [ runtime/vu_core.h -nt "$obj" ];; *) false;; esac; }; then
     $CC $CFLAGS -c "$src" -o "$obj" || exit 255

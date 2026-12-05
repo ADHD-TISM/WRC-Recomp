@@ -528,6 +528,7 @@ static void target_upload_(target *t, u32 x0, u32 y0, u32 w, u32 h) {
     if (x0 + w > t->w) w = t->w - x0;
     if (!w || !h) return;
     u32 *pix = malloc((size_t)w * h * 4);
+    if (!pix) { static int once; if (!once++) LOG("gs: out of memory for a target upload (%ux%u): skipped\n", w, h); return; }
     int c16 = t->psm == PSMCT16 || t->psm == PSMCT16S;
     for (u32 y = 0; y < h; y++) {
         u32 *row = pix + y * w;

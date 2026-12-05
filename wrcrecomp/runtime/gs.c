@@ -264,6 +264,7 @@ static void local_to_local(void) {
     gs_rect_blocks(dpsm, dbp, dbw, dsx, dsy, w, h, &b0, &b1);
     gsgl_sync_vram(b0, b1);
     u32 *tmp = malloc((size_t)w * h * 4 + 4);
+    if (!tmp) { static int once; if (!once++) LOG("gs: out of memory for a local->local copy (%ux%u): skipped\n", w, h); return; }
     for (u32 y = 0; y < h; y++) gs_read_row(spsm, sbp, sbw, ssx, (ssy + y) & 2047, w, tmp + y * w);
     for (u32 y = 0; y < h; y++) gs_write_row(dpsm, dbp, dbw, dsx, (dsy + y) & 2047, w, tmp + y * w);
     free(tmp);
