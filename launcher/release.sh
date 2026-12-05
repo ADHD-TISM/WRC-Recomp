@@ -16,19 +16,21 @@ if [ "$TRY_RELEASE" != 1 ]; then
     HEAD=$(G rev-parse HEAD)
     [ -z "$(G status --porcelain --untracked-files=no)" ] || { echo "the working tree has changes: commit them first" >&2; exit 2; }
     [ "$(G rev-parse "$V^{commit}" 2>/dev/null)" = "$HEAD" ] || { echo "tag $V is not on HEAD" >&2; exit 2; }
-    REFS=$(G ls-remote --tags origin)
+    # the repository players' setup downloads from (game.json "repo"), not whatever origin is (Codex)
+    REPO=$("${PYTHON:-python}" -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["repo"])' "$REPO_DIR/launcher/game.json")
+    REFS=$(G ls-remote --tags "https://github.com/$REPO.git")
     REMOTE=$(printf '%s\n' "$REFS" | awk -v r="refs/tags/$V^{}" '$2 == r { print $1 }')
     [ -n "$REMOTE" ] || REMOTE=$(printf '%s\n' "$REFS" | awk -v r="refs/tags/$V" '$2 == r { print $1 }')
-    [ "$REMOTE" = "$HEAD" ] || { echo "tag $V on origin is ${REMOTE:-missing}, not HEAD: push the tag" >&2; exit 2; }
+    [ "$REMOTE" = "$HEAD" ] || { echo "tag $V on $REPO is ${REMOTE:-missing}, not HEAD: publish the tag there" >&2; exit 2; }
 fi
 OUT=${2:-$(dirname -- "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"
-PROG=$(${PYTHON:-python} -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["program"])' "$HERE/game.json")
+PROG=$("${PYTHON:-python}" -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["program"])' "$HERE/game.json")
 ZIP="$OUT/$(printf '%s' "$PROG" | tr -d ' :')-$V-Windows-x64.zip"
-${PYTHON:-python} -I -c '
+"${PYTHON:-python}" -I -c '
 import os, sys, zipfile
 out, internal, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:

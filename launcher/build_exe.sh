@@ -14,21 +14,21 @@ if [ -n "$PYI_SRC" ]; then
     [ -f "$PYI_SRC/PyInstaller/bootloader/Windows-64bit-intel/runw.exe" ] || { echo "no bootloader in $PYI_SRC" >&2; exit 2; }
     PYTHONPATH=$(cygpath -w "$PYI_SRC" 2>/dev/null || echo "$PYI_SRC")
     export PYTHONPATH
-    ${PYTHON:-python} -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
+    "${PYTHON:-python}" -c 'import os, sys, PyInstaller; sys.exit(not os.path.samefile(os.path.dirname(PyInstaller.__file__), os.path.join(sys.argv[1], "PyInstaller")))' "$PYTHONPATH" \
       || { echo "PyInstaller is not taken from $PYI_SRC" >&2; exit 2; }
 fi
 OUT=${DIST:-$(dirname "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
 CDPATH= cd -- "$(dirname -- "$0")"
-PROG=$(${PYTHON:-python} -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["program"])' game.json)
-${PYTHON:-python} -I mkmanifest.py --check     # the manifest the release ships must match the profile packed in
+PROG=$("${PYTHON:-python}" -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["program"])' game.json)
+"${PYTHON:-python}" -I mkmanifest.py --check     # the manifest the release ships must match the profile packed in
 WORK=../work/launcher_pyi
 mkdir -p "$WORK"
 WORK=$(CDPATH= cd -- "$WORK" && pwd)
 printf '%s\n' "$RELEASE_TAG" > "$WORK/release_tag.txt"   # empty without RELEASE_TAG: then the newest is taken
 # the licence of the code in the program (Python), packed in and put next to it as THIRD_PARTY_NOTICES.txt
-${PYTHON:-python} -I - "$WORK/THIRD_PARTY_NOTICES.txt" "$PROG" <<'EOF'
+"${PYTHON:-python}" -I - "$WORK/THIRD_PARTY_NOTICES.txt" "$PROG" <<'EOF'
 import os, sys
 out, prog = sys.argv[1], sys.argv[2]
 py = os.path.join(sys.base_prefix, "LICENSE.txt")
@@ -42,7 +42,7 @@ with open(out, "w", encoding="utf-8", newline="\r\n") as f:
 EOF
 cp "$WORK/THIRD_PARTY_NOTICES.txt" "$OUT/THIRD_PARTY_NOTICES.txt"
 rm -rf "$WORK/onedir"
-${PYTHON:-python} -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
+"${PYTHON:-python}" -m PyInstaller --onedir --windowed --noconfirm --clean --name "$PROG" \
   --add-data "$WORK/release_tag.txt:." --add-data "$WORK/THIRD_PARTY_NOTICES.txt:." --add-data "$(pwd)/game.json:." \
   --distpath "$WORK/onedir" --workpath "$WORK" --specpath "$WORK" ps2launcher.py
 [ -f "$WORK/onedir/$PROG/$PROG.exe" ] && [ -d "$WORK/onedir/$PROG/_internal" ] || { echo "PyInstaller made no $PROG.exe with _internal" >&2; exit 2; }

@@ -385,8 +385,11 @@ def install_toolchain(P, log):
 # ---------------------------------------------------------------- the project (recompilers + runtime)
 
 def project_files():
-    files = [os.path.join("tools", n) for n in ("recomp_ee.py", "recomp_iop.py", "recomp_vu.py")]
-    files.append(os.path.join("runtime", "main.c"))
+    files = [os.path.join("tools", "recomp_ee.py"), os.path.join("runtime", "main.c")]
+    if GAME["iop_modules"]:
+        files.append(os.path.join("tools", "recomp_iop.py"))
+    if GAME.get("vu_recipe"):
+        files.append(os.path.join("tools", "recomp_vu.py"))
     if GAME.get("vu_recipe"):
         files.append(GAME["vu_recipe"])
     return files
@@ -459,6 +462,7 @@ def install_project(P, C, log, force=False, want=None):
         if not all(os.path.isfile(os.path.join(tmp, n)) for n in project_files()):
             raise Fail("the downloaded project looks wrong (files missing)")
         open(os.path.join(tmp, MARKER), "w").close()
+        C.set("tag", None)      # until the new one is in place: a stop in between must not pass the old tag (Codex)
         replace_dir(tmp, P.project)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -508,14 +512,18 @@ class Image:
                 raise DiscFail("%s is a .chd: this version reads .iso images only. Convert it back to an .iso "
                                "(chdman extractdvd), or use your original .iso" % os.path.basename(self.path))
         n = os.path.getsize(self.path)
-        if n % 2048 == 0:
-            self.ss = 2048
-        elif n % 2352 == 0:
-            self.ss = 2352
-        else:
+        sizes = [s for s in (2048, 2352) if n % s == 0]
+        if not sizes:
             raise DiscFail("%s is not a disc image (its size fits neither .iso nor .bin sectors)"
                            % os.path.basename(self.path))
         self.f = open(self.path, "rb")
+        # a .bin can also divide by 2048: the sector size is the one that finds the file system header (Codex)
+        self.ss = sizes[0]
+        for s in sizes:
+            self.ss = s
+            if self.sector(16)[1:6] == b"CD001":
+                return
+        self.ss = sizes[0]      # no header at either size: root() says it is not a game disc
 
     def close(self):
         self.f.close()
@@ -523,8 +531,8 @@ class Image:
     def sector(self, lba):
         self.f.seek(lba * self.ss)
         raw = self.f.read(self.ss)
-        if len(raw) < self.ss:
-            return b"\0" * 2048
+        if len(raw) < self.ss:      # a truncated image: never hand zeros to the translators (Codex)
+            raise DiscFail("%s ends before its file system says (an incomplete copy?)" % os.path.basename(self.path))
         if self.ss == 2048:
             return raw
         return raw[24:24 + 2048] if raw[15] == 2 else raw[16:16 + 2048]
@@ -564,7 +572,7 @@ class Image:
                 d = d and self._dir(d[0], d[1], dirs=True).get(sub)
             ent = d and self._dir(d[0], d[1]).get(parts[-1])
         if not ent:
-            raise Fail("%s is not on this disc: is it %s (%s)?" % (name, GAME["name"], GAME["serial"]))
+            raise DiscFail("%s is not on this disc: is it %s (%s)?" % (name, GAME["name"], GAME["serial"]))
         lba, size = ent
         return b"".join(self.sector(lba + i) for i in range((size + 2047) // 2048))[:size]
 
@@ -628,7 +636,9 @@ def generated_ok(P, C, disc):
         return (bool(disc) and project_ok(P) and C.get("regen_key") == regen_key(P, disc)
                 and os.path.isfile(os.path.join(P.gen, "table.c"))
                 and (not GAME.get("vu_recipe") or os.path.isfile(os.path.join(P.gen_vu, "vu1_rec.h")))
-                and all(os.path.isfile(os.path.join(P.gen_iop, "iop_%s.c" % n)) for _f, n, _a in GAME["iop_modules"]))
+                and all(os.path.isfile(os.path.join(P.gen_iop, "iop_%s.c" % n)) for _f, n, _a in GAME["iop_modules"])
+                and bool(C.get("gen_files"))
+                and all(os.path.isfile(os.path.join(P.work, f)) for f in C.get("gen_files")))
     except (Fail, OSError):
         return False
 
@@ -695,6 +705,9 @@ def generate(P, C, disc, log):
         snaps = build_vu_snapshots(P, log)
         run([py, "-I", os.path.join(tools, "recomp_vu.py"), os.path.join(P.gen_vu, "vu1_rec.h")] + snaps, log,
             cwd=P.project)
+    # every generated file, so a later check notices one gone (not only the sentinels) (Codex)
+    C.set("gen_files", sorted(os.path.relpath(os.path.join(dp, n), P.work).replace(os.sep, "/")
+                              for d in (P.gen, P.gen_iop, P.gen_vu) for dp, _ds, fs in os.walk(d) for n in fs))
     C.set("regen_key", key)
     log("code translated")
 
@@ -706,13 +719,23 @@ def _c_files(d):
 
 
 def _sources(P):
+    """The C files to compile, and every other file they may include: all non-.c files under runtime/ (its
+    subfolders too, e.g. runtime/vulkan/*.h) and the headers of the generated folders (Codex)."""
     rt = os.path.join(P.project, "runtime")
     src = _c_files(rt) + _c_files(P.gen) + _c_files(P.gen_iop) + _c_files(P.gen_vu)
     hdr = []
-    for d in (rt, P.gen, P.gen_iop, P.gen_vu):
+    for dp, ds, fs in os.walk(rt):
+        ds.sort()
+        hdr += [os.path.join(dp, n) for n in sorted(fs) if not (dp == rt and n.endswith(".c"))]
+    for d in (P.gen, P.gen_iop, P.gen_vu):
         if os.path.isdir(d):
             hdr += [os.path.join(d, n) for n in sorted(os.listdir(d)) if n.endswith(".h")]
     return src, hdr
+
+
+def _name(P, p):
+    """A file's name in the keys: its path under the root, so runtime/vulkan/x.h and runtime/x.h differ."""
+    return os.path.relpath(p, P.root).replace(os.sep, "/")
 
 
 def _flags(P, src):
@@ -735,8 +758,10 @@ def build_key(P):
              if not os.path.isabs(a)]
     h.update(repr((_link_args(), compiler_id(P), flags)).encode())
     for p in hdr + src:
-        h.update(os.path.basename(p).encode())
+        h.update(_name(P, p).encode())
         h.update(file_bytes(p))
+    elf = os.path.join(P.discfiles, GAME["elf"])    # the ELF installed next to the game is part of the build (Codex)
+    h.update(file_bytes(elf) if os.path.isfile(elf) else b"no elf")
     return h.hexdigest()
 
 
@@ -765,7 +790,7 @@ def compile_game(P, C, log, progress=None):
         return
     bk = build_key(P)
     src, hdr = _sources(P)
-    hh = hashlib.sha256(b"".join(file_bytes(p) for p in hdr)).hexdigest()
+    hh = hashlib.sha256(b"".join(_name(P, p).encode() + b"\0" + file_bytes(p) for p in hdr)).hexdigest()
     cid = compiler_id(P)
     os.makedirs(P.obj, exist_ok=True)
     keyfile = os.path.join(P.obj, "keys.json")
@@ -811,6 +836,9 @@ def compile_game(P, C, log, progress=None):
     if todo:
         for tag, _p, _o in todo:
             keys.pop(tag, None)
+        # saved before compiling: an interrupted build must not leave a new object under its old key (Codex)
+        with open(keyfile, "w") as f:
+            json.dump(keys, f)
         with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 2)) as ex:
             list(ex.map(one, todo))
         if errors:     # keep the keys of what did compile, so the next build does not redo it
@@ -886,6 +914,8 @@ def play(P, C, log, wait=False, extra=()):
         return 0
     # a job kept open while waiting: when this program is ended (RecompLauncher's Close Game), Windows ends the game
     job = end_with_us(proc) if WIN else None
+    if WIN and not job:
+        _try_log(log, "note: the game could not be tied to this program; closing it here may leave the game running")
     try:
         _try_log(log, "started the game (its messages go to %s)" % logpath)
         return proc.wait()
