@@ -318,7 +318,7 @@ static u32 ap_scan(float cx, float cz, int *nl) {
                 if (d < pick_d && at < np - 3) { pick_d = d; pick = k * 4; *nl = (int)n; }   /* not one the car has reached the end of */
             }
         }
-        k = j;
+        k = j - 1;   /* the loop's k++ then looks at w[j] (a full 64-pointer run may go on) (Codex) */
     }
     return pick;
 }
@@ -332,7 +332,9 @@ static void autopilot(pad_in *p) {
        go of X until the script releases it */
     if (!(p->buttons & B_CROSS)) {
         if (held_since && driven) LOG("autopilot: script let go of X at frame %llu\n", (unsigned long long)g_frame);
-        held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0; return;
+        held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0;
+        last_line = 0;   /* the next drive (a restart may reuse the line) searches the whole line (Codex) */
+        return;
     }
     if (!held_since) held_since = g_frame;
     if (done) { p->buttons &= (u16)~B_CROSS; return; }
@@ -342,6 +344,17 @@ static void autopilot(pad_in *p) {
     const float *M = ap_vec(car);
     if (!ap_finite(M) || !ap_finite(M + 8) || !ap_finite(M + 12)) return;
     float cx = M[12], cz = M[14];
+    /* the race clock: u32 frames at car+0x26c8 with the rate (60) after it, found
+       on two stages; it runs from the countdown and stops at the finish. Read
+       before the road checks, so a finish off the road counts too (Codex). */
+    int clock_ok = ap_in(car + 0x26c8, 8) && ap_rd(car + 0x26cc) == 60;
+    if (clock_ok) { u32 rc = ap_rd(car + 0x26c8); rc_still = rc == rc_last ? rc_still + 1 : 0; rc_last = rc; }
+    else rc_still = 0;
+    if (driven && clock_ok && rc_still >= 30) {
+        done = 1; p->buttons &= (u16)~B_CROSS;
+        LOG("autopilot: race clock stopped at frame %llu: finished, X released\n", (unsigned long long)g_frame);
+        return;
+    }
     /* the table: kept while its lines still look like lines; rescanned (at
        most every 120 frames) when it is gone or the car has been off it 60 frames */
     if (tab && (!ap_in(tab, 4 * (u32)nl) || !ap_isline(ap_rd(tab)) || !ap_isline(ap_rd(tab + 4 * (nl / 2))))) tab = 0;
@@ -365,29 +378,23 @@ static void autopilot(pad_in *p) {
     if (best > 1600.f && (lo > 0 || hi < np - 1)) best = ap_near(L, np, cx, cz, &bi);   /* lost the car (restart, replay) */
     idx = bi;
     /* hands off whenever the car is off the road (replays, menus) */
-    if (best > 1600.f) { lost++; px = cx; pz = cz; return; }
+    if (best > 1600.f) {
+        lost++; px = cx; pz = cz;
+        if (rev_left) { rev_left--; p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE); }   /* a back-up that left the road finishes, straight (Codex) */
+        return;
+    }
     lost = 0; at_end = bi >= np - 3 ? at_end + 1 : 0;   /* the end of a road section: look for the next one */
     float v = sqrtf((cx - px) * (cx - px) + (cz - pz) * (cz - pz)) * 60.f;   /* units per second */
     if (v < 200.f) speed = speed * 0.9f + v * 0.1f;
     px = cx; pz = cz;
     if (speed > 5.f) driven = 1;
     stopped = driven && speed < 1.f ? stopped + 1 : 0;
-    /* the race clock: u32 frames at car+0x26c8 with the rate (60) after it, found
-       on two stages; it runs from the countdown and stops at the finish */
-    int clock_ok = ap_in(car + 0x26c8, 8) && ap_rd(car + 0x26cc) == 60;
-    if (clock_ok) { u32 rc = ap_rd(car + 0x26c8); rc_still = rc == rc_last ? rc_still + 1 : 0; rc_last = rc; }
-    else rc_still = 0;
-    if (driven && clock_ok && rc_still >= 30) {
-        done = 1; p->buttons &= (u16)~B_CROSS;
-        LOG("autopilot: race clock stopped at frame %llu (point %d/%d): finished, X released\n", (unsigned long long)g_frame, bi, np);
-        return;
-    }
     /* stuck (stopped 2 s, the clock still running): back up 2 s with Square,
        steering the other way, then drive on; 5 tries per spot (a spot = no
        progress of 20 points). Without the clock, or out of tries, stopped 4 s
        ends the drive as before. */
     if (!rev_left && clock_ok && rc_still == 0 && stopped >= 120) {   /* 2 s: near the finish the car stops up to ~50 frames before the clock */
-        if (bi > rev_bi + 20 || bi < rev_bi - 20) { rev_bi = bi; rev_tries = 0; }
+        if (!rev_tries || bi > rev_bi + 20 || bi < rev_bi - 20) { rev_bi = bi; rev_tries = 0; }
         if (rev_tries < 5) {
             rev_left = 120; rev_tries++; stopped = 0;
             LOG("autopilot: stuck at frame %llu (point %d/%d, %.1f off the line): reversing, try %d\n",

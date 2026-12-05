@@ -327,10 +327,17 @@ void gs_rowread(u32 bitblt, u32 x0, u32 y) {   /* GS stage */
     if (spsm != PSMCT32 && spsm != PSMZ32) return;
     if (spsm == PSMZ32) {
         u32 r[32];
-        for (int i = 0; i < 4; i++) if (zpend[i].active) {
+        /* oldest first, stopping at the first not landed: a newer read lands no earlier
+           (Vulkan slots retire in order), so rows reach the cache in request order even
+           when the cache evicted the row's newer entry meanwhile (Codex) */
+        for (;;) {
+            int i = -1;
+            for (int j = 0; j < 4; j++) if (zpend[j].active && (i < 0 || zpend[j].seq < zpend[i].seq)) i = j;
+            if (i < 0) break;
             int got = gsgl_row_depth_poll(&zpend[i], zpend[i].s, r);   /* 1 landed, -1 lost (failed submit), 0 not yet */
+            if (!got) break;
             if (got > 0) rowcache_put(zpend[i].bitblt, zpend[i].x0, zpend[i].y, r, zpend[i].seq);
-            if (got) zpend[i].active = 0;
+            zpend[i].active = 0;
         }
         for (int i = 0; i < 4; i++) if (!zpend[i].active) {
             int s = gsgl_row_depth_async(sbp, sbw, spsm, x0, y, &zpend[i]);

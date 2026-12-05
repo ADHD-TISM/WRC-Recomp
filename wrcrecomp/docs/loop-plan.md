@@ -203,3 +203,15 @@ or full screen on Vulkan:
   - GS drain counters also count with GS_THREAD=0: a log line only;
   - ws_sync's flag is a volatile int (atomic on x86); a toggle can stretch
     one queued frame: cosmetic, one frame.
+- 2026-12-04: autopilot reversing + race-clock finish (039d384): all 6
+  Time trial stages tried reach their results.
+- 2026-12-04: Codex review of c277cb5..039d384. Fixed: Z rows published
+  oldest first (an evicted row could take an older read as exact); the
+  clock finish and a running back-up now also work off the road; X
+  release forgets the line (restart); the first reverse try sets its
+  spot; the road scan re-checks the pointer after a full 64-entry run.
+  Declined:
+  - a row no longer queried can hold the flare refresh up to FLARE_EVERY
+    frames: bounded, 4 frames;
+  - the keyboard's X counts toward the autopilot's hold: test runs are
+    headless and scripted.
