@@ -262,20 +262,23 @@ static u32 ap_rd(u32 a) { u64 pa = a & 0x1fffffffu; return pa + 4 <= AP_RAM ? *(
 static const float *ap_vec(u32 a) { return (const float *)(ee_ram + (a & 0x1fffffffu)); }   /* only after ap_in */
 static int ap_finite(const float *v) { for (int i = 0; i < 3; i++) if (!(v[i] > -1e6f && v[i] < 1e6f)) return 0; return 1; }
 
-/* a road line starts here: 16-aligned, 4 finite points 0.5..40 units apart */
+/* a road line starts here: 16-aligned, 4 finite points at most 100 units apart,
+   not all repeats (the first gap is ~50 units on Monaco SS5, outer lines repeat points) */
 static int ap_isline(u32 a) {
     if ((a & 15) || !ap_in(a, 16 * 8)) return 0;
     const float *v = ap_vec(a);
+    int moves = 0;
     for (int k = 0; k < 3; k++) {
         const float *p = v + 4 * k, *q = p + 4;
         if (!ap_finite(p) || !ap_finite(q)) return 0;
         float dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d = dx * dx + dy * dy + dz * dz;
-        if (d < 0.25f || d > 1600.f) return 0;
+        if (d > 10000.f) return 0;
+        moves |= d > 0.25f;
     }
-    return 1;
+    return moves;
 }
 
-/* points in a line: until a gap over 40 units, a bad value or the end of RAM
+/* points in a line: until a gap over 100 units, a bad value or the end of RAM
    (outer lines repeat points) */
 static int ap_npts(u32 a) {
     u64 room = (AP_RAM - (a & 0x1fffffffu)) / 16;
@@ -285,7 +288,7 @@ static int ap_npts(u32 a) {
         const float *p = L + 4 * (n - 1), *q = L + 4 * n;
         if (!ap_finite(q)) break;
         float dx = q[0] - p[0], dz = q[2] - p[2];
-        if (dx * dx + dz * dz > 1600.f) break;
+        if (dx * dx + dz * dz > 10000.f) break;
     }
     return n;
 }
@@ -327,6 +330,45 @@ static void autopilot(pad_in *p) {
     static u32 tab, last_line; static int nl, idx, done, lost, driven, stopped, at_end; static float px, pz, speed;
     static u64 last_log, last_scan, held_since;
     static u32 rc_last; static int rc_still, rev_left, rev_tries, rev_bi;
+    /* AUTOPILOT=2, rally mode: the script only has to reach the first stage.
+       From the first race clock on, the autopilot drives each stage and plays
+       the menus between stages itself (Single rally, NOTES "Autopilot"):
+       state 0 waits for a race clock that starts (counting up from under 1200
+       frames, 30 frames running); 1 drives (X held); 2, from the finish:
+       X at +270 (results), X at +570 (replay menu), Down x4, X at +720
+       ("continue rally"); then 0 again with X every 300 frames (name entry
+       "ok", "continue", rally results, stage map, setup, "start race"). */
+    static int rstate; static u64 rt0; static u32 rw_last; static int rw_run, rstage;
+    if (autopilot_on == 2) {
+        if (rstate == 1 && done) {
+            rstate = 2; rt0 = g_frame; done = 0;
+            LOG("autopilot: rally: stage %d over at frame %llu, menus next\n", rstage, (unsigned long long)g_frame);
+        }
+        if (rstate == 1) p->buttons |= B_CROSS;
+        else {
+            u64 t = g_frame - rt0; u16 b = 0;
+            if (rstate == 2) {
+                static const struct { u16 at, b; } seq[] = {
+                    { 270, B_CROSS }, { 570, B_CROSS }, { 620, B_DOWN }, { 640, B_DOWN }, { 660, B_DOWN }, { 680, B_DOWN }, { 720, B_CROSS } };
+                for (unsigned i = 0; i < sizeof seq / sizeof seq[0]; i++) if (t >= seq[i].at && t < seq[i].at + 6u) b = seq[i].b;
+                if (t >= 726) { rstate = 0; rt0 = g_frame; }
+            } else if (rstage && t >= 300 && t % 300 < 6) b = B_CROSS;
+            if (rstage) p->buttons = b;   /* between stages the autopilot owns the pad; before the first, the script */
+            /* a new stage: its race clock counts up from near 0 */
+            u32 car0 = ap_rd(0x22e664);
+            if (rstate == 0 && ap_in(car0 + 0x26c8, 8) && ap_rd(car0 + 0x26cc) == 60) {
+                u32 rc = ap_rd(car0 + 0x26c8);
+                rw_run = rc != rw_last && rc < 1200 ? rw_run + 1 : 0; rw_last = rc;
+                if (rw_run >= 30) {
+                    rstate = 1; rstage++; rw_run = 0;
+                    held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0; last_line = 0;
+                    LOG("autopilot: rally: stage %d started at frame %llu, driving\n", rstage, (unsigned long long)g_frame);
+                    p->buttons = B_CROSS;
+                }
+            }
+            if (rstate != 1) return;
+        }
+    }
     /* a drive is the script holding X 30 frames or more (menu taps are
        shorter); "done" (stopped 4 s after driving: the finish, or stuck) lets
        go of X until the script releases it */
@@ -457,7 +499,7 @@ static int read_host(int port, pad_in *p) {
 
     if (g_cfg.gamepad && g_cfg.pad2 != 2 && xi_read(0, &x)) gamepad_in(p, &x);
     p->buttons |= (u16)intro_press();
-    if (autopilot_on < 0) { const char *e = getenv("AUTOPILOT"); autopilot_on = e && atoi(e) && nscripts[0] > 0; }
+    if (autopilot_on < 0) { const char *e = getenv("AUTOPILOT"); autopilot_on = e && nscripts[0] > 0 ? atoi(e) : 0;   /* 1 stage drives, 2 whole rallies */ }
     if (autopilot_on) autopilot(p);
     return 1;
 }

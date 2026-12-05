@@ -859,5 +859,19 @@ pad.c `autopilot()`.
   record name entry (X on "ok") -> save replay / retry stage / return to
   main menu -> main menu. HIGHSCORE.DAT and SETTINGS.DAT change on the test
   card.
-- Next: a whole rally (next stage after the results) and championship
-  saves.
+- Rally mode, AUTOPILOT=2 (2026-12-04): the script only reaches the first
+  stage (scratch rallyx.sh = cover.sh tag 0 frames, no X hold). After each
+  finish the autopilot presses X at +270 (results), X at +570 (replay
+  menu), Down x4, X at +720 ("continue rally"), then X every 300 frames
+  (name entry "ok", "continue", stage and rally results, stage map, setup,
+  "start race") until a race clock counts up from under 1200 frames: then
+  it drives. Single rally Monaco (100k-130k frames turbo, run in the
+  background): all 5 stages driven in a row; after stage 5 "continue" goes
+  to the main menu, and the taps then start a World Rally Championship,
+  whose first 4 Monaco stages also drove (frame limit). No "save game"
+  chosen yet: HIGHSCORE.DAT and SETTINGS.DAT change on the card.
+- Line rule widened for Monaco SS5: the first gap of each line is ~50
+  units, so lines allow gaps up to 100 units and repeated points (one of
+  the first 3 gaps must move). Same tables picked on the older dumps.
+- Next: pick "save game" after a stage and check the card; a championship
+  over several countries (the taps start one, Monaco first).

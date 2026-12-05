@@ -68,8 +68,10 @@
    road by scanning EE RAM, backs out with Square when stuck, and stops at
    the finish by the race clock (car + 0x26c8). All 6 Time trial stages
    tried reach their results; on Monaco SS1 the replay, exit, record entry
-   and high-score save work too. Open: a whole rally and a championship
-   with saves.
+   and high-score save work too. `AUTOPILOT=2` (rally mode) also plays the
+   menus between stages: a whole Single rally (Monaco, 5 stages) ran on its
+   own, then 4 stages of a championship. Open: "save game" and a
+   championship over several countries.
 3. **Hand tests for the user:**
    - the stick deadzone feel;
    - the crash dialog and widescreen in a window;
