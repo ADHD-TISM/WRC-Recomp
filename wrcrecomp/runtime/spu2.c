@@ -56,7 +56,7 @@ s64 spu2_block_halves(int ch, u64 *next_cyc, u32 *gen) {
     if (!b->on || b->size < 8) return -1;
     *gen = b->gen;                                     /* changes at every start: a restarted ring counts from 0 */
     u64 half = b->size / 8;                            /* frames per half: size/2 bytes, 4 bytes a frame */
-    u64 n = (mixed - b->start) / half;
+    u64 n = (mixed > b->start ? mixed - b->start : 0) / half;
     u64 f = b->start + (n + 1) * half;                 /* frame of the next boundary */
     *next_cyc = start_cyc + (f * 294912000ull + RATE - 1) / RATE;
     return (s64)n;
@@ -67,8 +67,9 @@ u32 spu2_block_status(int ch) {
     spu2_update();
     bt_t *b = &bt[ch & 1];
     if (!b->on) return 0;
-    u64 frames = mixed - b->start;                     /* one frame = 2 bytes of L + 2 of R = 4 bytes */
+    u64 frames = mixed > b->start ? mixed - b->start : 0;   /* one frame = 2 bytes of L + 2 of R = 4 bytes */
     u32 off = (u32)((frames * 4) % b->size);
+    { extern u64 g_sq_cyc[8], g_sq_f[8]; extern u32 g_sq_n; u32 k = g_sq_n++ & 7; g_sq_cyc[k] = ee.cycles; g_sq_f[k] = frames; }   /* SPU_STREAM_CHECK report */
     return (off >= b->size / 2 ? 1u << 24 : 0) | ((b->addr + off) & 0xffffff);
 }
 
@@ -104,6 +105,7 @@ static void decode_block(voice_t *v) {
     u32 a = v->nax & 0xffff8u;
     u16 h = sram[a & 0xfffff];
     int shift = h & 15, filt = (h >> 4) & 7;
+    { extern u64 g_adpcm_bad, g_adpcm_blocks; g_adpcm_blocks++; if (filt > 4 || shift > 12) g_adpcm_bad++; }   /* SPU_STREAM_CHECK report */
     if (filt > 4) filt = 4;
     if (shift > 12) shift = 9;
     v->flags = (u8)(h >> 8);
@@ -199,8 +201,11 @@ static void mix_voices(s32 *outl, s32 *outr) {
                   LOG("  v%02d ph%d env %04x vol %04x/%04x pitch %04x ssa %05x nax %05x adsr %04x/%04x s %d\n", n, v->phase, v->env,
                       v->voll, v->volr, v->pitch, v->ssa, v->nax, v->adsr1, v->adsr2, v->h0); }
           } }
-        *outl += (l * vol15(c->mvoll)) >> 15;
-        *outr += (r * vol15(c->mvolr)) >> 15;
+        /* 64-bit: a loud core sum (93064 seen at a stage start) times a volume near
+           0x7ffe passes 2^31; the 32-bit product wrapped and flipped single samples
+           by 131072 after the shift: the crackle at the start of every stage */
+        *outl += (s32)(((s64)l * vol15(c->mvoll)) >> 15);
+        *outr += (s32)(((s64)r * vol15(c->mvolr)) >> 15);
     }
 }
 
@@ -310,8 +315,37 @@ static void mix_frame(s32 *l, s32 *r) {
     mix_voices(l, r);
     for (int c = 0; c < 2; c++) {
         bt_t *b = &bt[c];
-        if (!b->on) continue;
+        if (!b->on || mixed < b->start) continue;
         u64 f = mixed - b->start;
+        {   /* SPU_STREAM_CHECK=1 (debug): a half about to play again unchanged = the game had not refilled it */
+            static int chk = -1; if (chk < 0) { const char *e = getenv("SPU_STREAM_CHECK"); chk = e && *e == '1'; }
+            u32 halfb = b->size / 2;
+            if (chk && halfb && (f * 4) % halfb == 0) {
+                static u64 hsh[2][2], nstale, nhalves; static u32 lastgen[2];
+                u32 h = (u32)(((f * 4) % b->size) / halfb) & 1;
+                if (lastgen[c] != b->gen) { lastgen[c] = b->gen; hsh[c][0] = hsh[c][1] = 0; }
+                u64 x = 1469598103934665603ull;
+                for (u32 k = 0; k < halfb; k += 2) { x ^= (u16)iop16(b->addr + h * halfb + k); x *= 1099511628211ull; }
+                nhalves++;
+                if (hsh[c][h] == x) {
+                    nstale++;
+                    if (nstale <= 30) {
+                        extern u64 g_bt_irq_cyc[2], g_bt_irq_n[2];
+                        u64 at = start_cyc + (mixed * 294912000ull) / RATE;   /* when this frame plays, in EE cycles */
+                        LOG("spu2: stream ch%d half %u replayed unchanged at frame %llu (stream frame %llu; %llu of %llu halves); "
+                            "mixed %lld cyc late, last half irq %lld cyc before it (#%llu), half = %llu cyc\n",
+                            c, h, (unsigned long long)g_frame, (unsigned long long)f, (unsigned long long)nstale, (unsigned long long)nhalves,
+                            (long long)(ee.cycles - at), (long long)(at - g_bt_irq_cyc[c]), (unsigned long long)g_bt_irq_n[c],
+                            (unsigned long long)((u64)halfb / 4 * 294912000ull / RATE));
+                        extern u64 g_sq_cyc[8], g_sq_f[8]; extern u32 g_sq_n;
+                        for (u32 j = g_sq_n > 6 ? g_sq_n - 6 : 0; j < g_sq_n; j++)
+                            LOG("  status query: %lld cyc before this frame's play time, stream frame %llu (half %llu)\n",
+                                (long long)(at - g_sq_cyc[j & 7]), (unsigned long long)g_sq_f[j & 7], (unsigned long long)((g_sq_f[j & 7] * 4 % b->size) / halfb));
+                    }
+                }
+                hsh[c][h] = x;
+            }
+        }
         u32 bytes = (u32)((f * 4) % b->size);           /* position in the stereo stream */
         u32 blk = bytes / 1024, in = (bytes % 1024) / 2; /* 1024 bytes = 256 frames: 512 L + 512 R */
         u32 base = b->addr + blk * 1024 + (in / 2) * 2;
@@ -468,8 +502,12 @@ void spu2_stats(void) {
     static int done; if (done++) return;
     if (wo) { MMTIME t = { TIME_SAMPLES }; waveOutGetPosition(wo, &t, sizeof t); LOG("spu2: device played %lu frames\n", (unsigned long)t.u.sample); extern void audio_diag(int); audio_diag(0); }
     LOG("spu2: %llu key-ons, %llu volume reads in sweep mode (not modelled)\n", (unsigned long long)n_kon, (unsigned long long)n_sweep_vol);
+    { extern u64 g_adpcm_bad, g_adpcm_blocks; LOG("spu2: %llu ADPCM blocks decoded, %llu with an invalid header (shift > 12 or filter > 4)\n", (unsigned long long)g_adpcm_blocks, (unsigned long long)g_adpcm_bad); }
     LOG("spu2: %llu frames mixed, %llu output underruns, %llu frames played away for drift (resampled)\n", (unsigned long long)n_spu_frames,
         (unsigned long long)n_spu_underruns, (unsigned long long)n_spu_dropped);
     LOG("spu2: voice sum peak core0 %d, core1 %d (32767 = full scale); %llu frames clipped at the output\n",
         core_peak[0], core_peak[1], (unsigned long long)n_clip);
 }
+u64 g_bt_irq_cyc[2], g_bt_irq_n[2];   /* iop.c: when the block-transfer half handler last ran (SPU_STREAM_CHECK) */
+u64 g_sq_cyc[8], g_sq_f[8]; u32 g_sq_n;   /* the last BlockTransStatus queries (SPU_STREAM_CHECK) */
+u64 g_adpcm_bad, g_adpcm_blocks;   /* decode_block: blocks with a header the hardware would not produce */

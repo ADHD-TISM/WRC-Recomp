@@ -32,6 +32,7 @@ typedef struct {
     u32 entry, stack, stack_size, gp, arg;
     u32 evf_bits, evf_mode, evf_res;   /* WT_EVF: what the thread waits for */
     u64 wake_at, order;
+    u64 sema_since;   /* SPU_STREAM_CHECK: when the thread started waiting on a semaphore */
     void *fiber;
     iop_state ctx;
 } ithread;
@@ -526,12 +527,16 @@ void iop_import(const char *lib, int idx) {
             for (int i = 1; i < MAXT; i++)
                 if (th[i].used && th[i].status == TS_WAIT && th[i].wait_type == WT_SEMA && th[i].wait_id == s)
                     if (w < 0 || th[i].order < th[w].order) w = i;
+            { static int chk = -1; if (chk < 0) chk = getenv("SPU_STREAM_CHECK") != 0;
+              static int nlog; if (chk && nlog < 40 && s != 4 && g_frame >= 1020) {
+                  if (w > 0 && ee.cycles - th[w].sema_since > 1700000) { nlog++; LOG("iop: sema %d (max %d) woke thread %d after %llu cycles, frame %llu\n", s, sem[s].max, w, (unsigned long long)(ee.cycles - th[w].sema_since), (unsigned long long)g_frame); }
+                  if (w <= 0 && sem[s].count >= sem[s].max) { nlog++; LOG("iop: sema %d signal dropped (count %d = max), frame %llu\n", s, sem[s].count, (unsigned long long)g_frame); } } }
             if (w > 0) wake(w); else if (sem[s].count < sem[s].max) sem[s].count++;
             IR[2] = 0; if (idx == 6) preempt(); return; }
         case 8: { int s = (int)A0;
             if (s <= 0 || s >= 128 || !sem[s].used) { IR[2] = (u32)-408; return; }
             if (sem[s].count > 0) { sem[s].count--; IR[2] = 0; return; }
-            th[icur].order = order_ctr++; block(WT_SEMA, s); IR[2] = 0; return; }
+            th[icur].order = order_ctr++; th[icur].sema_since = ee.cycles; block(WT_SEMA, s); IR[2] = 0; return; }
         case 9: { int s = (int)A0; if (sem[s].count > 0) { sem[s].count--; IR[2] = 0; } else IR[2] = (u32)-420; return; }
         }
     } else if (!strcmp(lib, "intrman")) {
@@ -674,7 +679,7 @@ void iop_import(const char *lib, int idx) {
                 ir32(A1 + 4), (s16)ir32(A1 + 8), (s16)(ir32(A1 + 8) >> 16), ir32(A1 + 12), ir32(A1 + 16));
             IR[2] = 0; return;
         case 24: case 25: IR[2] = 0; return;                                      /* get effect attributes, work area */
-        case 26: trans_h[A0 & 1].handler = A1; trans_h[A0 & 1].arg = A2; trans_h[A0 & 1].gp = IR[28]; IR[2] = 0; return;   /* sceSdSetTransIntrHandler(ch, func, arg) */
+        case 26: if (getenv("SPU_STREAM_CHECK")) LOG("iop: trans handler ch%u = %08x arg %08x\n", A0 & 1, A1, A2); trans_h[A0 & 1].handler = A1; trans_h[A0 & 1].arg = A2; trans_h[A0 & 1].gp = IR[28]; IR[2] = 0; return;   /* sceSdSetTransIntrHandler(ch, func, arg) */
         case 27: IR[2] = 0; return;                                               /* sceSdSetSpu2IntrHandler */
         case 19: IR[2] = 1; return;                                               /* sceSdVoiceTransStatus: done at once */
         case 18: { u32 ch = A0 & 1, mode = A1;                                    /* sceSdBlockTrans(ch, mode, addr, size) */
@@ -782,7 +787,13 @@ static void run_trans_handlers(void) {
         s64 n = spu2_block_halves(c, &next, &gen);
         if (n < 0) { bt_seen[c] = -1; bt_next[c] = ~0ull; continue; }
         if (bt_seen[c] < 0 || gen != bt_gen[c]) { bt_seen[c] = 0; bt_gen[c] = gen; }   /* a new transfer: its first half ends at n = 1 */
-        if (n > bt_seen[c]) { s64 k = n - bt_seen[c]; bt_seen[c] = n; trans_h[c].pending += k > 2 ? 2 : (int)k; }   /* the ring has 2 halves */
+        if (n > bt_seen[c]) {
+            s64 k = n - bt_seen[c];
+            { static int nlog; if (k > 1 && nlog++ < 20 && getenv("SPU_STREAM_CHECK"))
+                  LOG("iop: block ch%d crossed %lld halves at once (n %lld) at cycle %llu, frame %llu; the boundary was due at %llu\n",
+                      c, (long long)k, (long long)n, (unsigned long long)ee.cycles, (unsigned long long)g_frame, (unsigned long long)bt_next[c]); }
+            bt_seen[c] = n; trans_h[c].pending += k > 2 ? 2 : (int)k;   /* the ring has 2 halves */
+        }
         bt_next[c] = next; ee_set_event(next);
     }
     for (int c = 0; c < 2; c++) {
@@ -794,6 +805,7 @@ static void run_trans_handlers(void) {
             memset(&iop, 0, sizeof iop);
             IR[4] = (u32)c; IR[5] = trans_h[c].arg; IR[28] = trans_h[c].gp; IR[29] = sp;
             iop_call(trans_h[c].handler);
+            { extern u64 g_bt_irq_cyc[2], g_bt_irq_n[2]; g_bt_irq_cyc[c] = ee.cycles; g_bt_irq_n[c]++; }   /* SPU_STREAM_CHECK report */
             iop = save;
         }
     }

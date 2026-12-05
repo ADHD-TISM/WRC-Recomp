@@ -875,3 +875,29 @@ pad.c `autopilot()`.
   the first 3 gaps must move). Same tables picked on the older dumps.
 - Next: pick "save game" after a stage and check the card; a championship
   over several countries (the taps start one, Monaco first).
+
+## Stage-start crackle: 32-bit overflow in the master volume (2026-12-04)
+- User report: crackle in the first ~20 s of every stage. Their screen
+  recording (PISS.mp4) had click bursts at the launch (38-40 s, 68-70 s):
+  single samples flipped sign mid-wave (12123, 958, -11468, -726, 13088).
+- The same shapes were in the game's own mix (SPU_WAV, Monaco SS1 at the
+  launch, 15 flips): a core's voice sum passes full scale (93064 seen), and
+  spu2.c mixed it as `(l * vol15(mvol)) >> 15` in 32 bits; above |l| ~65538
+  the product wraps 2^32, a jump of 131072 after the shift. Now 64-bit.
+  Checked: 0 flips in a whole Monaco SS1 run (scratch flips.py: isolated
+  sign-flip samples), 0 underruns, 0 clipped; reference route identical.
+- Other start-up sounds checked on the way:
+  - the logo sound at 2-3 s (1 voice, 99 ADPCM blocks, all headers valid)
+    peaks at full scale in the game's own data: left as is;
+  - the intro movie's audio ring (2 halves of 256 frames, EVO_OPT4) replays
+    a stale half at its start (3) and once per 1001 halves (5.3 s, the
+    59.94 Hz vs 48 kHz beat): the feeder (0x10468) finds under 1024 bytes
+    of new audio and skips that refill. Interrupts, semaphores, disc reads
+    are fine; delaying the stream start did not help. Open.
+- Debug switches: SPU_STREAM_CHECK=1 (stale halves with the last status
+  queries and half interrupt, long semaphore waits, dropped signals);
+  "spu2: N ADPCM blocks decoded, M with an invalid header" at exit.
+- Playtest log, frames 296/355/925: underruns from start-up window events
+  (swapchain creation 167 ms, a 707 ms stall before the 120 Hz switch, a
+  282 ms stall before a resize to 2558x1360). Not fixed; the game thread
+  owns the window.
