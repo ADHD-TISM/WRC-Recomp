@@ -341,9 +341,15 @@ static void autopilot(pad_in *p) {
     static int rstate; static u64 rt0; static u32 rw_last; static int rw_run, rstage;
     if (autopilot_on == 2) {
         if (rstate == 1 && done) {
-            rstate = 2; rt0 = g_frame; done = 0;
-            LOG("autopilot: rally: stage %d over at frame %llu, menus next\n", rstage, (unsigned long long)g_frame);
+            if (rc_still >= 30) {
+                rstate = 2; rt0 = g_frame; done = 0;
+                LOG("autopilot: rally: stage %d over at frame %llu, menus next\n", rstage, (unsigned long long)g_frame);
+            } else {   /* gave up stuck with the clock running: menu presses now would land in the race (Codex) */
+                rstate = 3;
+                LOG("autopilot: rally: gave up on stage %d at frame %llu (stuck); the pad stays at rest\n", rstage, (unsigned long long)g_frame);
+            }
         }
+        if (rstate == 3) { p->buttons = 0; return; }
         if (rstate == 1) p->buttons |= B_CROSS;
         else {
             u64 t = g_frame - rt0; u16 b = 0;
@@ -358,14 +364,16 @@ static void autopilot(pad_in *p) {
             u32 car0 = ap_rd(0x22e664);
             if (rstate == 0 && ap_in(car0 + 0x26c8, 8) && ap_rd(car0 + 0x26cc) == 60) {
                 u32 rc = ap_rd(car0 + 0x26c8);
-                rw_run = rc != rw_last && rc < 1200 ? rw_run + 1 : 0; rw_last = rc;
+                /* 30 samples in a row, each 1-4 frames on from the last (Codex: no jumps, no resets) */
+                rw_run = rc > rw_last && rc - rw_last <= 4 && rc < 1200 ? rw_run + 1 : 0; rw_last = rc;
                 if (rw_run >= 30) {
                     rstate = 1; rstage++; rw_run = 0;
                     held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0; last_line = 0;
+                    tab = 0;   /* scan for this stage's road; the last stage's table may still look valid (Codex) */
                     LOG("autopilot: rally: stage %d started at frame %llu, driving\n", rstage, (unsigned long long)g_frame);
                     p->buttons = B_CROSS;
                 }
-            }
+            } else if (rstate == 0) rw_run = 0;   /* a bad sample breaks the run */
             if (rstate != 1) return;
         }
     }

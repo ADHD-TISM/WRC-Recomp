@@ -215,3 +215,16 @@ or full screen on Vulkan:
     frames: bounded, 4 frames;
   - the keyboard's X counts toward the autopilot's hold: test runs are
     headless and scripted.
+- 2026-12-04: Codex review of rally mode (8fac6f8). Fixed: a give-up with
+  the race clock running stops rally mode with the pad at rest (no menu
+  presses mid-race); a new stage needs 30 clock samples in a row, each 1-4
+  frames on; the road table is rescanned at each stage start. Declined:
+  the taps go on into a championship after the rally (useful coverage,
+  documented); the replay menu has no retry if it opens after +726 frames,
+  a stage with no road found holds X, a 399-point line padded by nearby
+  data, the 0.5-unit boundary (hypothetical or a boundary nit).
+- 2026-12-04: test scripts now pin scale=3 through WRC_SET (the user's
+  wrc.ini went to 4x; the reference shots are 3x). 2 test games at 4x on
+  one GPU logged "vk: out of video memory" and crashed in the driver; one
+  alone peaks under 500 MB. The log line now gives the size; a failed
+  texture is still not handled by its callers (open).

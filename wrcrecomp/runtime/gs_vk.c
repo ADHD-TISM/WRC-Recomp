@@ -504,7 +504,13 @@ dtex vkd_tex_new(int w, int h, int fmt) {
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, m->img, &mr);
     int mt = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkMemoryAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = (uint32_t)mt };
-    if (mt < 0 || vkAllocateMemory(vkc.dev, &ai, NULL, &m->mem) != VK_SUCCESS) { vkDestroyImage(vkc.dev, m->img, NULL); LOG("vk: out of video memory\n"); return 0; }
+    VkResult ar = mt < 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkAllocateMemory(vkc.dev, &ai, NULL, &m->mem);
+    if (ar != VK_SUCCESS) {
+        int live = 0; for (int i = 0; i < NIMG; i++) live += img[i].used == 1;
+        LOG("vk: out of video memory: %dx%d image, format %d, %llu bytes, result %d, %d images live\n",
+            w, h, fmt, (unsigned long long)mr.size, (int)ar, live);
+        vkDestroyImage(vkc.dev, m->img, NULL); return 0;
+    }
     vkBindImageMemory(vkc.dev, m->img, m->mem, 0);
     VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = m->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format,
         .subresourceRange = { vasp(fmt), 0, 1, 0, 1 } };
