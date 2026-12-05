@@ -1,7 +1,8 @@
 # WRC: World Rally Championship — PC recompilation
 
 > **Very early work in progress. Not playable as a game yet.**
-> There is no release and no launcher. You build it yourself from source.
+> There is no release yet. You build it yourself from source, or with the
+> RecompLauncher program described below once a release is out.
 > Expect crashes, wrong graphics, missing sound and untranslated code.
 > Most testing so far used scripted input, not a person playing.
 
@@ -37,6 +38,26 @@ was not translated, it stops with a message.
 - An MSYS2 or Git Bash shell, `clang`, and Python 3.
 - Your own disc image of **WRC: World Rally Championship, USA (SLUS-20419),
   version 1.00**, as an `.iso`. Other regions are not supported.
+
+## RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) can install the game from a
+release of this project (`recomplauncher.json` at the top of this repository
+describes it). Its setup step runs the release's program, which:
+
+1. downloads, with your consent, the llvm-mingw C compiler, a small Python and
+   this project's source at the release's version (about 200 MB, kept in the
+   game's folder);
+2. reads the game code from your `.iso` and translates it (EE, the EVO_OPT4
+   sound driver and the VU1 programs, rebuilt from your disc with
+   `wrcrecomp/vu_recipe.json`);
+3. builds `wrc.exe` (about a minute on a fast PC).
+
+Play then starts the game from your `.iso`; its settings are RecompLauncher's
+settings page and the in-game menu (Esc). The program is generic: everything
+about this game is in `launcher/game.json`. To check it:
+`python -I launcher/test_ps2launcher.py`. To make a release zip:
+`sh launcher/release.sh v0.x.y` (the tag must be pushed first).
 
 ## Build
 

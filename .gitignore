@@ -4,7 +4,11 @@
 /*
 !/.gitignore
 !/README.md
+!/recomplauncher.json
 !/wrcrecomp/
+!/launcher/
+/launcher/dist/
+/launcher/__pycache__/
 
 /wrcrecomp/*
 !/wrcrecomp/NOTES.md
@@ -13,6 +17,7 @@
 !/wrcrecomp/build_trace.sh
 !/wrcrecomp/regen.sh
 !/wrcrecomp/extra_ee.txt
+!/wrcrecomp/vu_recipe.json
 !/wrcrecomp/runtime/
 !/wrcrecomp/tools/
 !/wrcrecomp/docs/

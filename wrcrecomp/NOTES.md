@@ -901,3 +901,33 @@ pad.c `autopilot()`.
   (swapchain creation 167 ms, a 707 ms stall before the 120 Hz switch, a
   282 ms stall before a resize to 2558x1360). Not fixed; the game thread
   owns the window.
+
+## RecompLauncher: a generic PS2 launcher (2026-12-04)
+User's idea: one simple launcher for most PS2 games, adapted per game. Made
+in this repo first (launcher/), from the Dave Mirra 2 program with every game
+name moved into launcher/game.json:
+- ps2launcher.py: prepare (downloads llvm-mingw + embedded Python on consent,
+  the project at the release's tag; reads ELF + IOP modules from the .iso,
+  recomp_ee/iop/vu, VU1 snapshots from wrcrecomp/vu_recipe.json, parallel
+  compile with per-object keys, link), run (game/ as current folder, --image
+  <iso>, log rotation, a job object ends the game when the program ends),
+  status. Windows only, .iso/.bin; a .chd is refused (exit 7 message).
+  Exit 10 = downloads needed, 7 = missing or other disc.
+- game.json: names, serial, ELF, IOP modules, ee_args (--code 22ce80-22d7c0),
+  link libs (+ -lole32), ini defaults (renderer = vulkan), and the
+  manifest's settings/saves/exit codes. mkmanifest.py writes
+  recomplauncher.json from it (build_exe.sh refuses an out-of-date one).
+- build_exe.sh (PyInstaller one-folder; PYI_SRC = Dave Mirra 2's source-built
+  bootloader), release.sh <vX.Y.Z> (zip: program + _internal + manifest +
+  notices; TRY_RELEASE=1 for a test zip), test_ps2launcher.py (30 offline
+  checks with an in-memory ISO).
+- Checked: from source and packaged, offline (PS2L_CLANG = Dave Mirra 2's
+  compiler, its embedded Python copied and marked): prepare builds in ~64 s,
+  run exits 0; the reference route run through the launcher is 17/17
+  byte-identical to shots/heapw3; prepare without consent exits 10; another
+  game's disc and a missing image exit 7. NOT checked: the real downloads
+  (~200 MB), RecompLauncher itself (needs a published tag + release), Close
+  Game (the game has no watch: the job ends it).
+- To publish: upload the commits and a vX.Y.Z tag to GitHub, run
+  sh launcher/release.sh vX.Y.Z, attach the zip to the GitHub release, then
+  add the repo in RecompLauncher.
