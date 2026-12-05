@@ -326,12 +326,13 @@ static u32 ap_scan(float cx, float cz, int *nl) {
 static void autopilot(pad_in *p) {
     static u32 tab, last_line; static int nl, idx, done, lost, driven, stopped, at_end; static float px, pz, speed;
     static u64 last_log, last_scan, held_since;
+    static u32 rc_last; static int rc_still, rev_left, rev_tries, rev_bi;
     /* a drive is the script holding X 30 frames or more (menu taps are
        shorter); "done" (stopped 4 s after driving: the finish, or stuck) lets
        go of X until the script releases it */
     if (!(p->buttons & B_CROSS)) {
         if (held_since && driven) LOG("autopilot: script let go of X at frame %llu\n", (unsigned long long)g_frame);
-        held_since = 0; done = driven = stopped = 0; return;
+        held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0; return;
     }
     if (!held_since) held_since = g_frame;
     if (done) { p->buttons &= (u16)~B_CROSS; return; }
@@ -371,6 +372,28 @@ static void autopilot(pad_in *p) {
     px = cx; pz = cz;
     if (speed > 5.f) driven = 1;
     stopped = driven && speed < 1.f ? stopped + 1 : 0;
+    /* the race clock: u32 frames at car+0x26c8 with the rate (60) after it, found
+       on two stages; it runs from the countdown and stops at the finish */
+    int clock_ok = ap_in(car + 0x26c8, 8) && ap_rd(car + 0x26cc) == 60;
+    if (clock_ok) { u32 rc = ap_rd(car + 0x26c8); rc_still = rc == rc_last ? rc_still + 1 : 0; rc_last = rc; }
+    else rc_still = 0;
+    if (driven && clock_ok && rc_still >= 30) {
+        done = 1; p->buttons &= (u16)~B_CROSS;
+        LOG("autopilot: race clock stopped at frame %llu (point %d/%d): finished, X released\n", (unsigned long long)g_frame, bi, np);
+        return;
+    }
+    /* stuck (stopped 2 s, the clock still running): back up 2 s with Square,
+       steering the other way, then drive on; 5 tries per spot (a spot = no
+       progress of 20 points). Without the clock, or out of tries, stopped 4 s
+       ends the drive as before. */
+    if (!rev_left && clock_ok && rc_still == 0 && stopped >= 120) {   /* 2 s: near the finish the car stops up to ~50 frames before the clock */
+        if (bi > rev_bi + 20 || bi < rev_bi - 20) { rev_bi = bi; rev_tries = 0; }
+        if (rev_tries < 5) {
+            rev_left = 120; rev_tries++; stopped = 0;
+            LOG("autopilot: stuck at frame %llu (point %d/%d, %.1f off the line): reversing, try %d\n",
+                (unsigned long long)g_frame, bi, np, sqrtf(best), rev_tries);
+        }
+    }
     if (stopped >= 240) {
         done = 1; p->buttons &= (u16)~B_CROSS;
         LOG("autopilot: stopped 4 s at frame %llu (point %d/%d, %.1f off the line): done, X released\n",
@@ -387,8 +410,9 @@ static void autopilot(pad_in *p) {
     float fwd = M[8] * tx + M[10] * tz, side = M[0] * tx + M[2] * tz;
     float ang = atan2f(side, fwd);                          /* + = target on the car's right */
     float s = ang / 0.35f; if (s > 1) s = 1; if (s < -1) s = -1;
+    if (rev_left) { rev_left--; s = -s; p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE); }   /* backing up: the nose swings toward the target */
     int lx = 0x80 + (int)(s * 127.f); p->lx = (u8)(lx < 0 ? 0 : lx > 255 ? 255 : lx);
-    if (fabsf(ang) > 0.5f && speed > 15.f) p->buttons &= (u16)~B_CROSS;   /* ease off in sharp bends */
+    if (!rev_left && fabsf(ang) > 0.5f && speed > 15.f) p->buttons &= (u16)~B_CROSS;   /* ease off in sharp bends */
     if (g_frame - last_log >= 120) {
         last_log = g_frame;
         LOG("autopilot: frame %llu lines %d pt %d/%d off %.1f speed %.1f ang %.2f lx %d pos %.0f %.0f\n",

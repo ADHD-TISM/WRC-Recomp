@@ -65,10 +65,11 @@
    review yet. Flare shots differ between runs of one build: compare
    Monaco shots by eye.
 2. **Autopilot works** (`AUTOPILOT=1`, NOTES "Autopilot"). It finds the
-   road by scanning EE RAM. 5 of 6 Time trial stages tried reach their
-   results; on Monaco SS1 the replay, exit, record entry and high-score
-   save work too. Open: reversing out when stuck (1 stage jams), then a
-   whole rally and a championship with saves.
+   road by scanning EE RAM, backs out with Square when stuck, and stops at
+   the finish by the race clock (car + 0x26c8). All 6 Time trial stages
+   tried reach their results; on Monaco SS1 the replay, exit, record entry
+   and high-score save work too. Open: a whole rally and a championship
+   with saves.
 3. **Hand tests for the user:**
    - the stick deadzone feel;
    - the crash dialog and widescreen in a window;

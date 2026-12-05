@@ -823,9 +823,18 @@ new barriers cost.
 `AUTOPILOT=1` (only with PAD_SCRIPT) steers player 1 along the road. Code:
 pad.c `autopilot()`.
 - Contract: it drives while the script holds X for 30+ frames (menu taps
-  are shorter). After driving, 240 frames stopped = "done" (the finish, or
-  stuck): it lets go of X and the stick until the script releases X. So a
-  route holds X from the stage start until after the finish, then taps.
+  are shorter). It lets go of X ("done") when the race clock stops (the
+  finish), or after 4 s stopped without the clock or out of reverse tries,
+  and stays off until the script releases X. So a route holds X from the
+  stage start until after the finish, then taps.
+- Race clock: u32 frames at car matrix + 0x26c8, the rate 60 after it
+  (+0x26cc); runs from the countdown, stops at the finish (Monaco SS1:
+  7869 frames for a 2:06.60 time). Same offset on 2 stages.
+- Reverse: Square (Circle moves the car forward). Stuck = stopped 2 s with
+  the clock running: 2 s of Square with the steering mirrored, then drive;
+  5 tries per spot (20 points). Near the finish the car can stand ~2 s
+  before the clock stops, so one harmless reverse may start just before
+  "finished".
 - Car world matrix: *(u32*)0x22e664 -> 4x4 (rows right/up/forward, pos at
   +0x30); Y up, ~1 unit = 1 m. Car rotation also at global 0x22f340; chase
   camera eye 0x22fb20, look-at 0x22fb40; physics body (mass 1450) in heap.
@@ -842,16 +851,13 @@ pad.c `autopilot()`.
   angle is over 0.5 rad above 15 units/s. No steering when the car is over
   40 units from the line (replays, menus).
 - Results (Time trial, scratch ap.sh = cover_tt.sh + AUTOPILOT, args
-  column row stage): 0 0 0 (Monaco SS1) 2:06.60 record; 0 2 0, 1 0 0,
-  1 2 0, 0 3 3 reach their results screens; 1 4 2 stops near its end
-  (no shot after); 1 6 0 jams against something 10 units off the line at
-  point 936/1725 (no reversing yet). 1 2 0 rolled the car once and the game
-  put it back.
+  column row stage; 1 6 0 needs ~25000 frames): all 6 tried reach their
+  results screens: 0 0 0 (Monaco SS1, 2:06.60 record), 0 2 0, 1 0 0,
+  1 2 0, 0 3 3, 1 4 2, and 1 6 0 after backing out twice mid-stage.
 - Monaco menus after the finish (scratch ap5.sh): results (X) -> replay,
   X opens its options; down x4 = exit stage, "< no >" needs Right, then X ->
   record name entry (X on "ok") -> save replay / retry stage / return to
   main menu -> main menu. HIGHSCORE.DAT and SETTINGS.DAT change on the test
   card.
-- Next: reverse out when stuck (needs a finish signal: the stage timer or
-  race state, not "near the line's end", since lines run past the finish);
-  a whole rally (next stage after the results); championship saves.
+- Next: a whole rally (next stage after the results) and championship
+  saves.
