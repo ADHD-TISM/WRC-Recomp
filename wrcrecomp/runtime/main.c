@@ -362,6 +362,7 @@ int main(int argc, char **argv) {
         if (freopen("wrc.log", "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); log_is_file = 1; }
     }
     crash_install(log_is_file);   /* after the log moved to wrc.log */
+    { void gsgl_watch_program(void); gsgl_watch_program(); }   /* WRC_WATCH_PID: close when the launcher's program ends */
     config_load("wrc.ini");
     /* a scripted run (PAD_SCRIPT) ignores connected controllers: a resting or
        bumped pad would add input the script did not ask for */

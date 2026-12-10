@@ -175,6 +175,26 @@ def main():
         check("default ini has every key", all(("\n%s = %s\n" % (k, v)) in "\n" + ini for k, v, _c in g["ini_defaults"]))
         check("version_tuple", L.version_tuple("v1.2.3") == (1, 2, 3) and L.version_tuple("main") is None)
 
+        # Close Game watch: only a build whose runtime reads the profile's variable is trusted to close itself
+        rt = os.path.join(tmp, "proj", "runtime")
+        os.makedirs(rt, exist_ok=True)
+        old_c, new_c, gen_c = os.path.join(rt, "old.c"), os.path.join(rt, "new.c"), os.path.join(tmp, "gen_code.c")
+        with open(old_c, "w") as f:
+            f.write("int main(void) { return 0; }\n")
+        with open(new_c, "w") as f:
+            f.write('const char *w = "%s";\n' % g.get("watch_env", "NONE"))
+        with open(gen_c, "w") as f:
+            f.write('const char *w = "%s";\n' % g.get("watch_env", "NONE"))
+        check("profile names a watch variable", bool(g.get("watch_env")))
+        check("a runtime that reads it watches", L.source_watches([old_c, new_c]))
+        check("an older runtime does not; the name in generated code does not count",
+              not L.source_watches([old_c, gen_c]))
+        Cw = L.Config(os.path.join(tmp, "w.json"))
+        check("no build record: not watched (the job ends the game)", not L.watches(Cw))
+        Cw.set("build_watch", True)
+        check("build record True: watched", L.watches(Cw))
+        check("not packed: not one-folder", L.one_folder() is False)
+
         # prepare without downloads on an empty root: exit 10, nothing written but launcher.json
         root = os.path.join(tmp, "root")
         P = L.Paths(root)

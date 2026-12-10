@@ -278,6 +278,48 @@ void gsgl_pump(void) {
     if (close_pending) { close_pending = 0; handle_close(); }
 }
 
+/* WRC_WATCH_PID=<pid>: the launcher's program (launcher/ps2launcher.py run), which RecompLauncher's Close Game
+ * ends. When that process ends, the game closes as by its window's close button: WM_CLOSE, handled at the game
+ * thread's next message pump (never inside a memory card write), so menu settings, the Vulkan pipeline cache and the
+ * log are saved. If the game is still running WATCH_WAIT_MS later it is ended. Before the window exists there is
+ * nothing to save, so the game just ends. Read once, at the very start of main (gsgl_watch_program). From the Dave
+ * Mirra 2 runtime (BMX2_WATCH_PID). */
+#define WATCH_WAIT_MS 10000
+static DWORD WINAPI watch_program(LPVOID p) {
+    WaitForSingleObject((HANDLE)p, INFINITE);
+    LOG("gs: the program that started the game has ended: closing the game\n");
+    HWND w = *(HWND volatile *)&wnd;   /* one read: wnd is set once on the game thread (gsgl_init), never cleared */
+    if (!w) { LOG("gs: no window yet: the game ends\n"); fflush(stderr); TerminateProcess(GetCurrentProcess(), 1); }
+    PostMessageA(w, WM_CLOSE, 0, 0);
+    Sleep(WATCH_WAIT_MS);
+    LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
+    fflush(stderr);
+    TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+static ULONGLONG proc_created(HANDLE h) {
+    FILETIME c, x, k, u;
+    return GetProcessTimes(h, &c, &x, &k, &u) ? ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime : 0;
+}
+void gsgl_watch_program(void) {
+    const char *e = getenv("WRC_WATCH_PID");
+    DWORD pid = e ? (DWORD)strtoul(e, NULL, 10) : 0;
+    if (!pid) return;
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    DWORD err = h ? 0 : GetLastError();
+    /* gone already (error 87), or the id now names a newer process: the program ended before the game started */
+    ULONGLONG them = h ? proc_created(h) : 0, us = proc_created(GetCurrentProcess());
+    if (err == ERROR_INVALID_PARAMETER || (them && us && them > us)) {
+        LOG("gs: the program that started the game has already ended: the game ends\n");
+        if (h) CloseHandle(h);
+        exit(1);
+    }
+    if (!h) { LOG("gs: cannot watch process %lu (error %lu): not watched\n", (unsigned long)pid, (unsigned long)err); return; }
+    HANDLE t = CreateThread(NULL, 0, watch_program, h, 0, NULL);
+    if (t) { CloseHandle(t); LOG("gs: watching process %lu: the game closes when it ends\n", (unsigned long)pid); }
+    else CloseHandle(h);
+}
+
 /* ---- GL objects -------------------------------------------------------------- */
 static GLuint prog, cprog, vao, vbo;
 static struct {

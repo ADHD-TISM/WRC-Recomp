@@ -11,6 +11,7 @@
  "exe": "wrc.exe",
  "ini": "wrc.ini",
  "log": "wrc.log",
+ "watch_env": "WRC_WATCH_PID",
  "iop_modules": [["WRC/IRX/EVO_OPT4.IRX", "evo_opt4", "80000"]],
  "ee_args": ["--extra", "{project}/extra_ee.txt", "--code", "22ce80-22d7c0"],
  "vu_recipe": "vu_recipe.json",

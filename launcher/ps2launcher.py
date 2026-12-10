@@ -864,6 +864,7 @@ def compile_game(P, C, log, progress=None):
     elf = os.path.join(P.game, GAME["elf"])
     shutil.copyfile(os.path.join(P.discfiles, GAME["elf"]), elf + ".new")
     os.replace(elf + ".new", elf)
+    C.set("build_watch", source_watches(src))      # before build_key: play trusts it for this build
     C.set("build_key", bk)
     log("game built: %s" % P.exe)
 
@@ -894,6 +895,37 @@ def _rotate_logs(P):
     return base
 
 
+def one_folder():
+    """True when packed by PyInstaller in one-folder mode (_internal beside the exe): one process, the one
+    RecompLauncher starts and ends. False for a one-file program (a starter plus this process) or a run from source."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not (FROZEN and meipass):
+        return False
+    norm = lambda p: os.path.normcase(os.path.abspath(p))
+    return norm(os.path.dirname(meipass)) == norm(os.path.dirname(sys.executable))
+
+
+def source_watches(src):
+    """True when the game's runtime reads the profile's watch variable (so it closes itself when this program ends)."""
+    name = GAME.get("watch_env")
+    if not name:
+        return False
+    for p in src:
+        if os.path.basename(os.path.dirname(p)) != "runtime":     # the generated game code never names it
+            continue
+        try:
+            if name.encode() in file_bytes(p):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def watches(C):
+    """The built game watches this program: the profile names a watch variable and the last build's source read it."""
+    return bool(GAME.get("watch_env")) and C.get("build_watch") is True
+
+
 def play(P, C, log, wait=False, extra=()):
     """Start the built game; with wait, stay until it ends and return its exit code. extra: arguments for the game."""
     if not os.path.isfile(P.exe):
@@ -904,17 +936,24 @@ def play(P, C, log, wait=False, extra=()):
     check_disc(C, disc)
     args = [P.exe, "--image", os.path.abspath(resolve_image(disc))] + list(extra) + [P.game]
     logpath = _rotate_logs(P)
+    # A game built with a watch (game.json "watch_env", e.g. WRC_WATCH_PID) watches this process and closes itself
+    # cleanly when it ends (RecompLauncher's Close Game ends this program). Only when this program is the process
+    # RecompLauncher ends: from source, or packed one-folder (a one-file program runs under a separate starter).
+    watched = wait and watches(C) and not (FROZEN and not one_folder())
+    env = dict(os.environ, **{GAME["watch_env"]: str(os.getpid())}) if watched else None
     logf = open(logpath, "w")       # what the game prints, for when something goes wrong
     try:
-        proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
+                                env=env)
     finally:
         logf.close()
     if not wait:
         log("started the game (its messages go to %s)" % logpath)
         return 0
-    # a job kept open while waiting: when this program is ended (RecompLauncher's Close Game), Windows ends the game
-    job = end_with_us(proc) if WIN else None
-    if WIN and not job:
+    # A game that does not watch is kept in a job while waiting: when this program is ended, Windows ends the game
+    # at once (nothing saved). Not for a watched game: the job would end it before it can close itself.
+    job = end_with_us(proc) if WIN and not watched else None
+    if WIN and not watched and not job:
         _try_log(log, "note: the game could not be tied to this program; closing it here may leave the game running")
     try:
         _try_log(log, "started the game (its messages go to %s)" % logpath)
