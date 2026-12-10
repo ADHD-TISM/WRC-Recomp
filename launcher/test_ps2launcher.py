@@ -181,18 +181,25 @@ def main():
         old_c, new_c, gen_c = os.path.join(rt, "old.c"), os.path.join(rt, "new.c"), os.path.join(tmp, "gen_code.c")
         with open(old_c, "w") as f:
             f.write("int main(void) { return 0; }\n")
+        wname = g.get("watch_env", "NONE")
+        cmt_c = os.path.join(rt, "comment.c")
         with open(new_c, "w") as f:
-            f.write('const char *w = "%s";\n' % g.get("watch_env", "NONE"))
+            f.write('void w(void) { const char *e = getenv("%s"); (void)e; }\n' % wname)
+        with open(cmt_c, "w") as f:
+            f.write("/* %s: close when the launcher ends (watch removed) */\nint x;\n" % wname)
         with open(gen_c, "w") as f:
-            f.write('const char *w = "%s";\n' % g.get("watch_env", "NONE"))
+            f.write('const char *w = "%s";\n' % wname)
         check("profile names a watch variable", bool(g.get("watch_env")))
         check("a runtime that reads it watches", L.source_watches([old_c, new_c]))
         check("an older runtime does not; the name in generated code does not count",
               not L.source_watches([old_c, gen_c]))
+        check("a mention in a comment does not count", not L.source_watches([old_c, cmt_c]))
         Cw = L.Config(os.path.join(tmp, "w.json"))
         check("no build record: not watched (the job ends the game)", not L.watches(Cw))
         Cw.set("build_watch", True)
         check("build record True: watched", L.watches(Cw))
+        Cw.set("build_watch", None)
+        check("record cleared (a build in progress or failed): not watched", not L.watches(Cw))
         check("not packed: not one-folder", L.one_folder() is False)
 
         # prepare without downloads on an empty root: exit 10, nothing written but launcher.json

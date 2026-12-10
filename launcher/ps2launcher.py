@@ -849,6 +849,9 @@ def compile_game(P, C, log, progress=None):
     with open(keyfile, "w") as f:
         json.dump(newkeys, f)
     log("linking")
+    # cleared before the exe is replaced: a build that fails after that must not leave the old record (a watch the
+    # new exe may lack) with it; set again only when the whole build is done (Codex)
+    C.set("build_watch", None)
     os.makedirs(P.game, exist_ok=True)
     tmp = P.exe + ".new"
     run([P.clang] + objs + ["-o", tmp] + _link_args(), log, cwd=P.root, env=env)
@@ -906,7 +909,8 @@ def one_folder():
 
 
 def source_watches(src):
-    """True when the game's runtime reads the profile's watch variable (so it closes itself when this program ends)."""
+    """True when the game's runtime reads the profile's watch variable (so it closes itself when this program ends):
+    the name as a quoted C string (getenv("WRC_WATCH_PID")), not a mention in a comment (Codex)."""
     name = GAME.get("watch_env")
     if not name:
         return False
@@ -914,7 +918,7 @@ def source_watches(src):
         if os.path.basename(os.path.dirname(p)) != "runtime":     # the generated game code never names it
             continue
         try:
-            if name.encode() in file_bytes(p):
+            if b'"' + name.encode() + b'"' in file_bytes(p):
                 return True
         except OSError:
             pass

@@ -21,6 +21,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <io.h>
 #include "rt.h"
 #include "gs.h"
 #include "config.h"
@@ -285,15 +287,22 @@ void gsgl_pump(void) {
  * nothing to save, so the game just ends. Read once, at the very start of main (gsgl_watch_program). From the Dave
  * Mirra 2 runtime (BMX2_WATCH_PID). */
 #define WATCH_WAIT_MS 10000
+/* The watch thread never takes the CRT's stderr lock: a thread hung while holding it must not hold up the fallback
+   end (Codex). Its lines go straight to the log's OS handle, taken on the game thread at start-up. */
+static HANDLE watch_log = INVALID_HANDLE_VALUE;
+static void watch_say(const char *s) {
+    DWORD n; if (watch_log != INVALID_HANDLE_VALUE) WriteFile(watch_log, s, (DWORD)strlen(s), &n, NULL);
+}
 static DWORD WINAPI watch_program(LPVOID p) {
     WaitForSingleObject((HANDLE)p, INFINITE);
-    LOG("gs: the program that started the game has ended: closing the game\n");
-    HWND w = *(HWND volatile *)&wnd;   /* one read: wnd is set once on the game thread (gsgl_init), never cleared */
-    if (!w) { LOG("gs: no window yet: the game ends\n"); fflush(stderr); TerminateProcess(GetCurrentProcess(), 1); }
+    watch_say("gs: the program that started the game has ended: closing the game\n");
+    /* the window may be in the middle of being made: wait up to 2 s for it (Codex) */
+    HWND w = NULL;
+    for (int i = 0; i < 40 && !(w = (HWND)InterlockedCompareExchangePointer((PVOID volatile *)&wnd, NULL, NULL)); i++) Sleep(50);
+    if (!w) { watch_say("gs: no window yet: the game ends\n"); TerminateProcess(GetCurrentProcess(), 1); }
     PostMessageA(w, WM_CLOSE, 0, 0);
     Sleep(WATCH_WAIT_MS);
-    LOG("gs: the game did not close within %d s: it was ended\n", WATCH_WAIT_MS / 1000);
-    fflush(stderr);
+    watch_say("gs: the game did not close within 10 s: it was ended\n");
     TerminateProcess(GetCurrentProcess(), 1);
     return 0;
 }
@@ -301,23 +310,27 @@ static ULONGLONG proc_created(HANDLE h) {
     FILETIME c, x, k, u;
     return GetProcessTimes(h, &c, &x, &k, &u) ? ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime : 0;
 }
+/* Fails closed: the launcher no longer keeps a kill job for a game that watches, so a game that cannot watch the
+   launcher would outlive it. Any failure here (the launcher already gone, its id reused by another process, an
+   unreadable start time, no thread) ends the game at once (Codex). */
 void gsgl_watch_program(void) {
     const char *e = getenv("WRC_WATCH_PID");
     DWORD pid = e ? (DWORD)strtoul(e, NULL, 10) : 0;
     if (!pid) return;
+    watch_log = (HANDLE)(intptr_t)_get_osfhandle(_fileno(stderr));
     HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     DWORD err = h ? 0 : GetLastError();
-    /* gone already (error 87), or the id now names a newer process: the program ended before the game started */
     ULONGLONG them = h ? proc_created(h) : 0, us = proc_created(GetCurrentProcess());
-    if (err == ERROR_INVALID_PARAMETER || (them && us && them > us)) {
-        LOG("gs: the program that started the game has already ended: the game ends\n");
+    if (!h || !them || !us || them > us) {
+        LOG("gs: cannot watch the program that started the game (process %lu, error %lu: ended or replaced): the game ends\n",
+            (unsigned long)pid, (unsigned long)err);
         if (h) CloseHandle(h);
         exit(1);
     }
-    if (!h) { LOG("gs: cannot watch process %lu (error %lu): not watched\n", (unsigned long)pid, (unsigned long)err); return; }
     HANDLE t = CreateThread(NULL, 0, watch_program, h, 0, NULL);
-    if (t) { CloseHandle(t); LOG("gs: watching process %lu: the game closes when it ends\n", (unsigned long)pid); }
-    else CloseHandle(h);
+    if (!t) { LOG("gs: cannot start the watch thread: the game ends\n"); CloseHandle(h); exit(1); }
+    CloseHandle(t);
+    LOG("gs: watching process %lu: the game closes when it ends\n", (unsigned long)pid);
 }
 
 /* ---- GL objects -------------------------------------------------------------- */
