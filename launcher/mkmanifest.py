@@ -45,13 +45,13 @@ def build(g):
             "program": program,
             "args": pre + ["--root", "{data}", "--disc={input:game}", "prepare"],
             "label": "Translating the game's code from your disc and building it",
-            "done": ["{data}/game/%s" % g["elf"]],
+            # the game and the ELF it loads (copied in last): Play needs both (Codex)
+            "done": ["{data}/game/%s" % g["exe"], "{data}/game/%s" % g["elf"]],
             "options": [{
                 "id": "downloads",
                 "label": "Download the build tools and the project's source",
                 "note": note,
-                "required": True,
-                "os": ["windows"],
+                "required": True,          # on every system: on Linux the setup runs through Proton too (Codex)
                 "args": ["--accept-downloads"],
             }],
         },

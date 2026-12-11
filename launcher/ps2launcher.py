@@ -985,7 +985,8 @@ def bigpicture_env(env):
         return env
     env = dict(env if env is not None else os.environ)
     for k, v in extra.items():
-        env[k] = "%s;%s" % (env[k], v) if env.get(k) else v
+        have = (env.get(k) or "").strip().rstrip(";")      # "a=1;" + ";" would leave an empty item (Codex)
+        env[k] = "%s;%s" % (have, v) if have else v
     return env
 
 

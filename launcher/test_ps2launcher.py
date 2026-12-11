@@ -188,7 +188,10 @@ def main():
                                 "import ps2launcher; print(ps2launcher.release_tag())", src],
                                capture_output=True, text=True, env=env)
             check("the shipped release_tag.txt wins over PS2L_RELEASE_TAG", r.stdout.strip() == "v1.2.3")
-        check("manifest prepare done is the ELF in game/", m["prepare"]["done"] == ["{data}/game/%s" % g["elf"]])
+        check("manifest prepare done is the game and its ELF in game/",
+              m["prepare"]["done"] == ["{data}/game/%s" % g["exe"], "{data}/game/%s" % g["elf"]])
+        check("the download option shows on every system (Linux runs the setup through Proton)",
+              all("os" not in o for o in m["prepare"].get("options", [])))
         check("manifest checks the serial", m["inputs"][0]["check"]["ids"] == [g["serial"]])
         check("manifest lists the profile's known good dumps", m["inputs"][0].get("dumps") == g.get("dumps")
               and all(len(d["crc32"]) == 8 and d["size"] > 0 for d in g.get("dumps", [])))
@@ -203,6 +206,8 @@ def main():
             check("big picture adds the profile's settings", L.bigpicture_env(None)["GAME_SET"] == "fullscreen=1")
             check("big picture keeps a value already set, the profile's last",
                   L.bigpicture_env({"GAME_SET": "scale=3"})["GAME_SET"] == "scale=3;fullscreen=1")
+            check("big picture after a value ending in ';' leaves no empty item",
+                  L.bigpicture_env({"GAME_SET": "scale=3;"})["GAME_SET"] == "scale=3;fullscreen=1")
         finally:
             if old_mode is None:
                 os.environ.pop("RECOMPLAUNCHER_MODE", None)

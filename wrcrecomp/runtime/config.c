@@ -164,9 +164,9 @@ static char loaded_path[MAX_PATH];   /* config_save writes back here (made if mi
 static void config_env(void) {
     const char *e = getenv("WRC_SET");
     if (!e || !*e) return;
-    char buf[1024]; snprintf(buf, sizeof buf, "%s", e);
-    for (char *t = buf, *next; t && *t; t = next) {   /* not strtok: set() uses strtok for bindings (Codex) */
-        next = strchr(t, ';'); if (next) *next++ = 0;
+    char buf[4096]; snprintf(buf, sizeof buf, "%s", e);
+    for (char *t = buf, *next; t; t = next) {   /* not strtok: set() uses strtok for bindings (Codex) */
+        next = strchr(t, ';'); if (next) *next++ = 0;   /* an empty item ("a=1;;b=2") is skipped, not the end */
         char *eq = strchr(t, '=');
         if (!eq) continue;
         *eq = 0; set(trim(t), trim(eq + 1), 0);
