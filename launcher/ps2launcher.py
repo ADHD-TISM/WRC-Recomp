@@ -774,7 +774,7 @@ def _link_args():
 
 def build_key(P):
     src, hdr = _sources(P)
-    h = hashlib.sha256(b"build1")
+    h = hashlib.sha256(b"build2")    # build2: runtime/*.rc linked in (an exe built without them is rebuilt)
     flags = [a for d in (os.path.join(P.project, "runtime"), P.gen) for a in _flags(P, os.path.join(d, "x.c"))
              if not os.path.isabs(a)]
     h.update(repr((_link_args(), compiler_id(P), flags)).encode())
@@ -811,12 +811,13 @@ def compile_resources(P, env):
     if not rcs:
         return []
     bindir = os.path.dirname(P.clang)
-    windres = os.path.join(bindir, "x86_64-w64-mingw32-windres.exe")
-    if not os.path.isfile(windres):
-        windres = os.path.join(bindir, "windres.exe")
+    windres = next((w for w in (os.path.join(bindir, "x86_64-w64-mingw32-windres.exe"), os.path.join(bindir, "windres.exe"),
+                                 shutil.which("windres")) if w and os.path.isfile(w)), None)
+    if not windres:    # PS2L_CLANG naming a compiler with no windres beside it, and none on PATH (Codex)
+        raise Fail("windres was not found next to %s: it builds the game's manifest" % P.clang)
     out = []
     for n in rcs:
-        o = os.path.join(P.obj, "runtime_" + n[:-3] + "_rc.o")
+        o = os.path.join(P.obj, "runtime_" + n + ".o")    # runtime_wrc.rc.o: never a .c file's object name
         # run in runtime/: the .rc names its files relative to itself; no preprocessor (no #include in it)
         run([windres, "--no-preprocess", n, "-O", "coff", "-o", o + ".tmp"], lambda s: None, cwd=rt, env=env)
         os.replace(o + ".tmp", o)

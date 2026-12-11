@@ -21,7 +21,7 @@ static void missing_code(u32 addr, const char *what) {
     FILE *m = fopen("missing_entries.txt", "a");
     if (m) { fprintf(m, "%08x\n", addr); fclose(m); }
     if (show_window) {
-        char msg[1024], cwd[MAX_PATH] = "";
+        char msg[2048], cwd[4 * MAX_PATH] = "";   /* UTF-8 paths: up to 3 bytes a letter */
         GetCurrentDirectoryA(sizeof cwd, cwd);
         snprintf(msg, sizeof msg, "The game %s %08x, which was not recompiled, and has to stop.\n\n"
                  "The address was added to %s\\missing_entries.txt. Please report it. (Developers: add it "
@@ -58,7 +58,7 @@ static void crash_install(int log_is_file) {
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) { Sleep(INFINITE); }   /* a second thread crashing meanwhile waits */
-    char cwd[MAX_PATH] = "";
+    char cwd[4 * MAX_PATH] = "";   /* UTF-8 paths: up to 3 bytes a letter */
     GetCurrentDirectoryA(sizeof cwd, cwd);
     HMODULE base = GetModuleHandleA(NULL);
     u64 at = (u64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress;
@@ -359,8 +359,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) { gs_scale = atoi(argv[++i]); scale_given = 1; }
         else if (!strcmp(argv[i], "--image") && i + 1 < argc) {
             /* made absolute now: the disc folder below becomes the current directory */
-            static char full[MAX_PATH]; extern const char *g_disc_image;
-            g_disc_image = GetFullPathNameA(argv[++i], MAX_PATH, full, NULL) ? full : argv[i];
+            /* UTF-8 (utf8.manifest) takes up to 3 bytes a letter: room for that; a name still too long fails here,
+               not later with a cut path (Codex) */
+            static char full[4 * MAX_PATH]; extern const char *g_disc_image;
+            DWORD n = GetFullPathNameA(argv[++i], sizeof full, full, NULL);
+            if (n == 0 || n >= sizeof full) { LOG("disc image path too long: %s\n", argv[i]); return 1; }
+            g_disc_image = full;
         }
         else if (!strcmp(argv[i], "--log-vif") && i + 1 < argc) { extern int g_log_vif; g_log_vif = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--log-gs") && i + 1 < argc) { extern int g_log_gs; g_log_gs = atoi(argv[++i]); }

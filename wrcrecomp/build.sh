@@ -26,8 +26,9 @@ OBJS=$(ls gen/*.c gen_iop/*.c gen_vu/*.c runtime/*.c | tr '/' '_' | sed 's/\.c$/
 # Windows resources (runtime/wrc.rc: the manifest that makes the game's code page UTF-8); WINDRES=<path> if the
 # toolchain's windres is not on PATH
 for rc in runtime/*.rc; do
-  o=build/obj/runtime_$(basename "$rc" .rc)_rc.o
-  (cd runtime && ${WINDRES:-windres} --no-preprocess "$(basename "$rc")" -O coff -o "../$o") || exit 1
+  [ -f "$rc" ] || continue     # no .rc: the glob stays as it is
+  o=build/obj/runtime_$(basename "$rc").o
+  (cd runtime && "${WINDRES:-windres}" --no-preprocess "$(basename "$rc")" -O coff -o "../$o") || exit 1
   OBJS="$OBJS $o"
 done
 $CC -g $OBJS -o "${EXE:-build/wrc.exe}" -Wl,--stack,67108864 -lwinmm -lgdi32 -luser32 -lopengl32 -lole32
