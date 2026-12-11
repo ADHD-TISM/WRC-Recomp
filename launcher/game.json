@@ -5,6 +5,8 @@
  "program": "WRC World Rally Championship",
  "runner": "python",
  "serial": "SLUS-20419",
+ "dumps": [{"name": "WRC: World Rally Championship (USA, v1.00)", "size": 2843541504, "crc32": "1c2f8881"}],
+ "bigpicture_env": {"WRC_SET": "fullscreen=1"},
  "elf": "SLUS_204.19",
  "disc_label": "Your WRC: World Rally Championship disc image (USA, SLUS-20419): an .iso.",
  "repo": "ADHD-TISM/WRC-Recomp",

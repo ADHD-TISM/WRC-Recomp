@@ -19,7 +19,14 @@
         "ids": [
           "SLUS-20419"
         ]
-      }
+      },
+      "dumps": [
+        {
+          "name": "WRC: World Rally Championship (USA, v1.00)",
+          "size": 2843541504,
+          "crc32": "1c2f8881"
+        }
+      ]
     }
   ],
   "start": {
