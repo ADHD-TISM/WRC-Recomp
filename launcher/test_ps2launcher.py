@@ -4,6 +4,7 @@ in memory). Run: python -I launcher/test_ps2launcher.py"""
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -334,9 +335,11 @@ def main():
         if os.path.isdir(own_rt):     # in the repository: the game's own manifest sets UTF-8
             rcs = [n for n in os.listdir(own_rt) if n.endswith(".rc")]
             mans = [n for n in os.listdir(own_rt) if n.endswith(".manifest")]
-            check("the game ships an .rc and a UTF-8 code page manifest",
-                  rcs and mans and any(">UTF-8</activeCodePage>" in open(os.path.join(own_rt, n), encoding="utf-8").read()
-                                       for n in mans))
+            utf8 = [n for n in mans
+                    if ">UTF-8</activeCodePage>" in open(os.path.join(own_rt, n), encoding="utf-8").read()]
+            check("the game ships an .rc that embeds a UTF-8 code page manifest",
+                  any(re.search(r'^\s*1\s+24\s+"%s"' % re.escape(m), open(os.path.join(own_rt, r), encoding="utf-8").read(), re.M)
+                      for r in rcs for m in utf8))
 
         # the command line, as RecompLauncher calls it (a fresh process)
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ps2launcher.py"), "--root", root,

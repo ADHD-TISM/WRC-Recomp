@@ -84,7 +84,15 @@ static void put_dt(u8 *a, time_t t) {
  * cannot be written in it is skipped: no PS2 save has one. */
 typedef struct { HANDLE h; WIN32_FIND_DATAW w; char name[1024]; int dir; u64 size; } dscan;
 static int scan_name(dscan *s) {
-    int n = WideCharToMultiByte(CP_ACP, 0, s->w.cFileName, -1, s->name, sizeof s->name, NULL, NULL);
+    /* a legacy code page (Windows before 1903) may write a near letter or '?' for one it lacks: that would name
+       another file, so such a name is skipped too (Codex); UTF-8 writes every name exactly */
+    int n;
+    if (GetACP() == CP_UTF8) n = WideCharToMultiByte(CP_UTF8, 0, s->w.cFileName, -1, s->name, sizeof s->name, NULL, NULL);
+    else {
+        BOOL lossy = FALSE;
+        n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, s->w.cFileName, -1, s->name, sizeof s->name, NULL, &lossy);
+        if (lossy) n = 0;
+    }
     s->dir = (s->w.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     s->size = ((u64)s->w.nFileSizeHigh << 32) | s->w.nFileSizeLow;
     return n > 0;
@@ -94,9 +102,9 @@ static int scan_next(dscan *s) {        /* the next entry with a usable name, or
     return 0;
 }
 static int scan_first(dscan *s, const char *dir) {
-    char q[2100]; snprintf(q, sizeof q, "%s\\*", dir);
-    wchar_t wq[2100];
-    if (!MultiByteToWideChar(CP_ACP, 0, q, -1, wq, 2100)) { s->h = INVALID_HANDLE_VALUE; return 0; }
+    char q[2100]; wchar_t wq[2100];
+    if (snprintf(q, sizeof q, "%s\\*", dir) >= (int)sizeof q
+        || !MultiByteToWideChar(CP_ACP, 0, q, -1, wq, 2100)) { s->h = INVALID_HANDLE_VALUE; return 0; }
     s->h = FindFirstFileW(wq, &s->w);
     if (s->h == INVALID_HANDLE_VALUE) return 0;
     return scan_name(s) || scan_next(s);
@@ -180,7 +188,8 @@ static int used_clusters(const char *hd, int root) {
                 char sub[2100];
                 if (snprintf(sub, sizeof sub, "%s\\%s", hd, f.name) < (int)sizeof sub) used += used_clusters(sub, 0);
             }
-            else used += (int)((f.size + 1023) / 1024);
+            else { u64 c = (f.size + 1023) / 1024; used += c > MC_CLUSTERS ? MC_CLUSTERS : (int)c; }
+            if (used > MC_CLUSTERS) used = MC_CLUSTERS;       /* huge host files: no int overflow (Codex) */
         } while (scan_next(&f));
     }
     scan_close(&f);
