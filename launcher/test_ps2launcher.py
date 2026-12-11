@@ -190,6 +190,28 @@ def main():
             check("the shipped release_tag.txt wins over PS2L_RELEASE_TAG", r.stdout.strip() == "v1.2.3")
         check("manifest prepare done is the ELF in game/", m["prepare"]["done"] == ["{data}/game/%s" % g["elf"]])
         check("manifest checks the serial", m["inputs"][0]["check"]["ids"] == [g["serial"]])
+        check("manifest lists the profile's known good dumps", m["inputs"][0].get("dumps") == g.get("dumps")
+              and all(len(d["crc32"]) == 8 and d["size"] > 0 for d in g.get("dumps", [])))
+
+        # Big Picture mode: game.json "bigpicture_env" is added for that run only, after a value already there
+        old_mode, old_bp = os.environ.get("RECOMPLAUNCHER_MODE"), L.GAME.get("bigpicture_env")
+        L.GAME["bigpicture_env"] = {"GAME_SET": "fullscreen=1"}
+        try:
+            os.environ["RECOMPLAUNCHER_MODE"] = "desktop"
+            check("desktop mode adds nothing", L.bigpicture_env(None) is None)
+            os.environ["RECOMPLAUNCHER_MODE"] = "bigpicture"
+            check("big picture adds the profile's settings", L.bigpicture_env(None)["GAME_SET"] == "fullscreen=1")
+            check("big picture keeps a value already set, the profile's last",
+                  L.bigpicture_env({"GAME_SET": "scale=3"})["GAME_SET"] == "scale=3;fullscreen=1")
+        finally:
+            if old_mode is None:
+                os.environ.pop("RECOMPLAUNCHER_MODE", None)
+            else:
+                os.environ["RECOMPLAUNCHER_MODE"] = old_mode
+            if old_bp is None:
+                L.GAME.pop("bigpicture_env", None)
+            else:
+                L.GAME["bigpicture_env"] = old_bp
         check("manifest has no invented dumps", "dumps" not in m["inputs"][0] or bool(g.get("dumps")))
         check("manifest exit code 7 is the disc", "7" in m.get("exit_codes", {}))
 

@@ -976,6 +976,19 @@ def watches(C):
     return bool(GAME.get("watch_env")) and C.get("build_watch") is True
 
 
+def bigpicture_env(env):
+    """Play pressed in RecompLauncher's Big Picture mode (RECOMPLAUNCHER_MODE=bigpicture): game.json "bigpicture_env"
+    adds settings for this run only, e.g. {"WRC_SET": "fullscreen=1"} (the game never writes WRC_SET to its settings
+    file). A value already in the environment (a test's WRC_SET) comes first: ";" joins them, the profile's wins."""
+    extra = GAME.get("bigpicture_env") or {}
+    if os.environ.get("RECOMPLAUNCHER_MODE", "").strip().lower() != "bigpicture" or not extra:
+        return env
+    env = dict(env if env is not None else os.environ)
+    for k, v in extra.items():
+        env[k] = "%s;%s" % (env[k], v) if env.get(k) else v
+    return env
+
+
 def play(P, C, log, wait=False, extra=()):
     """Start the built game; with wait, stay until it ends and return its exit code. extra: arguments for the game."""
     if not os.path.isfile(P.exe):
@@ -991,6 +1004,7 @@ def play(P, C, log, wait=False, extra=()):
     # RecompLauncher ends: from source, or packed one-folder (a one-file program runs under a separate starter).
     watched = wait and watches(C) and not (FROZEN and not one_folder())
     env = dict(os.environ, **{GAME["watch_env"]: str(os.getpid())}) if watched else None
+    env = bigpicture_env(env)
     logf = open(logpath, "w")       # what the game prints, for when something goes wrong
     try:
         proc = subprocess.Popen(args, cwd=P.game, stdout=logf, stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
