@@ -20,7 +20,9 @@ def build(g):
     # release, which virus scanners flagged (a PyInstaller program: 3/70 on VirusTotal, this: 0). Otherwise the
     # release ships the PyInstaller program "<program>.exe" (build_exe.sh).
     if g.get("runner") == "python":
-        program, pre = ["python/pythonw.exe"], ["-I", "{install}/ps2launcher.py"]
+        # pythonw.exe under the game's name: RecompLauncher's Play refuses while a program of the same file name
+        # runs, and pythonw.exe is common (mkrelease.py renames it in the zip)
+        program, pre = ["python/%s.exe" % prog], ["-I", "{install}/ps2launcher.py"]
         note = ("From GitHub, kept in the game's folder: this project's source and the llvm-mingw C compiler "
                 "(about 190 MB).")
     else:

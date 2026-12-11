@@ -24,7 +24,7 @@
   ],
   "start": {
     "program": [
-      "python/pythonw.exe"
+      "python/WRC World Rally Championship.exe"
     ],
     "args": [
       "-I",
@@ -37,7 +37,7 @@
   },
   "prepare": {
     "program": [
-      "python/pythonw.exe"
+      "python/WRC World Rally Championship.exe"
     ],
     "args": [
       "-I",
