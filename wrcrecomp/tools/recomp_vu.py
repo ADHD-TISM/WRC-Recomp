@@ -427,4 +427,4 @@ for h, fn in table:
 header.append('    { 0, 0 }')
 header.append('};')
 open(out, 'w').write('\n'.join(header) + '\n')
-print(f'{len(table)} VU1 program(s) -> {out}')
+print(f'{len(table)} VU1 program(s) -> {os.path.basename(out)}')

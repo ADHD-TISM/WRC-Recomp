@@ -297,6 +297,13 @@ def main():
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ps2launcher.py"), "--root", root,
                             "--disc=" + other, "run"], capture_output=True, text=True)
         check("run with another game exits 7", r.returncode == L.BAD_DISC)
+        odd = os.path.join(tmp, "Łódź 日本.iso")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        # utf8=0: the release's Python 3.12 prints in Windows' code page; 3.15 and later print UTF-8 by themselves
+        r = subprocess.run([sys.executable, "-I", "-X", "utf8=0", os.path.join(HERE, "ps2launcher.py"), "--root", root,
+                            "--disc=" + odd, "run"], capture_output=True, env=env)
+        check("a missing disc with any letters in its name exits 7, named in UTF-8",
+              r.returncode == L.BAD_DISC and odd.encode("utf-8") in r.stdout)
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ps2launcher.py"), "--root", root, "status"],
                            capture_output=True, text=True)
         check("status runs", r.returncode == 0 and g["serial"] in r.stdout)
