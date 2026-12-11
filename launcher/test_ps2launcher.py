@@ -128,7 +128,8 @@ def main():
         cnf = ("BOOT2 = cdrom0:\\%s;1\r\nVER = 1.00\r\n" % g["elf"]).encode()
         files = {"SYSTEM.CNF": cnf, g["elf"]: elf}
         for fpath, _n, _a in g["iop_modules"]:
-            files[fpath.split("/", 1)[0] + "/" + fpath.split("/")[-1]] = b"IRX" + fpath.encode()
+            d, _, f = fpath.rpartition("/")
+            files[(d.split("/")[0] + "/" if d else "") + f] = b"IRX" + fpath.encode()
         iso = os.path.join(tmp, "game.iso")
         make_iso(iso, files)
         im = L.Image(iso)
@@ -215,6 +216,13 @@ def main():
                 os.environ["PS2L_CLANG"] = old
         check("prepare without consent returns NEEDS_DOWNLOADS", rc == L.NEEDS_DOWNLOADS)
         check("nothing downloaded or built", sorted(os.listdir(root)) == ["launcher.json"])
+
+        # the link's response file: quoted, forward slashes
+        rsp = os.path.join(tmp, "link.rsp")
+        L.write_rsp(rsp, ["C:\\Mat Hoffman's \u00dc (USA)\\a.o", "C:\\b.o"])
+        with open(rsp, encoding="utf-8") as f:
+            check("link objects go in a response file",
+                  f.read() == '"C:/Mat Hoffman\'s \u00dc (USA)/a.o"\n"C:/b.o"\n')
 
         # the command line, as RecompLauncher calls it (a fresh process)
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "ps2launcher.py"), "--root", root,
