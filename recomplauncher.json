@@ -11,7 +11,8 @@
         {
           "type": "file",
           "extensions": [
-            "iso"
+            "iso",
+            "chd"
           ]
         }
       ],

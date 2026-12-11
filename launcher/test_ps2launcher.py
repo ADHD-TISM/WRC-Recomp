@@ -193,6 +193,12 @@ def main():
         check("the download option shows on every system (Linux runs the setup through Proton)",
               all("os" not in o for o in m["prepare"].get("options", [])))
         check("manifest checks the serial", m["inputs"][0]["check"]["ids"] == [g["serial"]])
+        exts = m["inputs"][0]["formats"][0]["extensions"]
+        label = m["inputs"][0]["label"].lower()
+        # RecompLauncher converts a picked .chd to an .iso only when the label does not name the type (profile.rs
+        # check_copy: label contains ".chd" or "chd "): then this program, which reads .iso only, never gets one
+        check("a .chd is offered for RecompLauncher's conversion, not passed through",
+              "chd" not in exts or (".chd" not in label and "chd " not in label and "chd)" not in label))
         check("manifest lists the profile's known good dumps", m["inputs"][0].get("dumps") == g.get("dumps")
               and all(len(d["crc32"]) == 8 and d["size"] > 0 for d in g.get("dumps", [])))
 

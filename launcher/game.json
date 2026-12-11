@@ -9,6 +9,8 @@
  "bigpicture_env": {"WRC_SET": "fullscreen=1"},
  "elf": "SLUS_204.19",
  "disc_label": "Your WRC: World Rally Championship disc image (USA, SLUS-20419): an .iso.",
+ "disc_extensions_comment": "chd: RecompLauncher turns a .chd into an .iso beside it before setup (its Make a Plain Copy), as long as disc_label does not name the type; this program reads .iso only",
+ "disc_extensions": ["iso", "chd"],
  "repo": "ADHD-TISM/WRC-Recomp",
  "project_dir": "wrcrecomp",
  "exe": "wrc.exe",
