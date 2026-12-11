@@ -3,6 +3,7 @@
  "launcher_version": "1",
  "name": "WRC: World Rally Championship",
  "program": "WRC World Rally Championship",
+ "runner": "python",
  "serial": "SLUS-20419",
  "elf": "SLUS_204.19",
  "disc_label": "Your WRC: World Rally Championship disc image (USA, SLUS-20419): an .iso.",

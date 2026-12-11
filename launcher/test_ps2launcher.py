@@ -117,7 +117,42 @@ def main():
         with open(os.path.join(HERE, "..", "recomplauncher.json"), encoding="utf-8") as f:
             shipped = f.read()
         check("recomplauncher.json matches the profile", shipped == mkmanifest.text_of(mkmanifest.build(g)))
-        check("manifest start runs the program", m["start"]["program"] == [g["program"] + ".exe"] and "run" in m["start"]["args"])
+        if g.get("runner") == "python":
+            check("manifest start runs ps2launcher.py with pythonw",
+                  m["start"]["program"] == ["python/pythonw.exe"]
+                  and m["start"]["args"][:2] == ["-I", "{install}/ps2launcher.py"] and m["start"]["args"][-1] == "run")
+            check("manifest prepare runs ps2launcher.py with pythonw",
+                  m["prepare"]["program"] == ["python/pythonw.exe"]
+                  and m["prepare"]["args"][:2] == ["-I", "{install}/ps2launcher.py"] and m["prepare"]["args"][-1] == "prepare")
+        else:
+            check("manifest start runs the program", m["start"]["program"] == [g["program"] + ".exe"] and "run" in m["start"]["args"])
+
+        # the release zip (runner python): a fake embeddable Python folder with the launcher's mark
+        if g.get("runner") == "python":
+            import mkrelease
+            pyd = os.path.join(tmp, "pyembed")
+            os.makedirs(pyd)
+            for n in mkrelease.NEED + ("python3.dll",):
+                with open(os.path.join(pyd, n), "wb") as f:
+                    f.write(b"Python licence text" if n == "LICENSE.txt" else b"x")
+            with open(os.path.join(pyd, L.TOOL_MARK), "w") as f:
+                f.write(L.PY_NAME + "\n")
+            outd = os.path.join(tmp, "rel")
+            mkrelease.main(["v9.9.9", outd, "--python-dir", pyd])
+            zp = [os.path.join(outd, n) for n in os.listdir(outd) if n.endswith(".zip")]
+            with zipfile.ZipFile(zp[0]) as zf:
+                names = set(zf.namelist())
+                tag_txt = zf.read("release_tag.txt").decode().strip()
+            check("release zip has the runner, launcher, profile, tag, manifest and notices",
+                  {"python/pythonw.exe", "python/python.exe", "ps2launcher.py", "game.json", "release_tag.txt",
+                   "recomplauncher.json", "THIRD_PARTY_NOTICES.txt"} <= names)
+            check("release zip leaves out the launcher's version mark", "python/" + L.TOOL_MARK not in names)
+            check("release zip has no PyInstaller program", not any(n.endswith(".exe") and not n.startswith("python/")
+                                                                   for n in names))
+            check("release zip pins its tag", tag_txt == "v9.9.9")
+            os.remove(os.path.join(pyd, L.TOOL_MARK))
+            check("an unmarked Python folder is refused", raises(lambda: mkrelease.main(["v9.9.9", outd, "--python-dir", pyd]),
+                                                                 SystemExit))
         check("manifest prepare done is the ELF in game/", m["prepare"]["done"] == ["{data}/game/%s" % g["elf"]])
         check("manifest checks the serial", m["inputs"][0]["check"]["ids"] == [g["serial"]])
         check("manifest has no invented dumps", "dumps" not in m["inputs"][0] or bool(g.get("dumps")))

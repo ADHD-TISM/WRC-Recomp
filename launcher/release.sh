@@ -1,6 +1,7 @@
 #!/bin/sh
-# Pack a release: <Program>-<version>-Windows-x64.zip with "<program>.exe" and its _internal folder (the program
-# needs both), recomplauncher.json (RecompLauncher installs from it) and THIRD_PARTY_NOTICES.txt at the top.
+# Pack a release: <Program>-<version>-Windows-x64.zip. With "runner": "python" in game.json (WRC): the official
+# embeddable Python, ps2launcher.py and game.json (mkrelease.py). Otherwise: "<program>.exe" and its _internal folder
+# (PyInstaller, build_exe.sh). Both with recomplauncher.json and THIRD_PARTY_NOTICES.txt at the top.
 # Attach it to the GitHub release of the same tag.
 # usage: sh launcher/release.sh v1.2.3 [out folder]      (out folder: launcher/dist)
 # Players' setup step downloads the project at this tag, so the tag must be HEAD, here and on GitHub
@@ -27,6 +28,21 @@ OUT=${2:-$(dirname -- "$0")/dist}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd)
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# "runner": "python" in game.json: no PyInstaller program; the release ships the official embeddable Python and
+# runs ps2launcher.py with it (mkrelease.py). Give PY_EMBED_ZIP=<python.org embeddable zip> (SHA-256 checked) or
+# PY_EMBED_DIR=<that zip unpacked by the launcher, tools/python>.
+RUNNER=$("${PYTHON:-python}" -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("runner", ""))' "$HERE/game.json")
+if [ "$RUNNER" = python ]; then
+    if [ -z "$PY_EMBED_ZIP" ] && [ -z "$PY_EMBED_DIR" ]; then
+        echo "set PY_EMBED_ZIP or PY_EMBED_DIR (the embeddable Python to ship)" >&2; exit 2
+    fi
+    if [ -n "$PY_EMBED_ZIP" ]; then
+        "${PYTHON:-python}" -I "$HERE/mkrelease.py" "$V" "$OUT" --python-zip "$PY_EMBED_ZIP"
+    else
+        "${PYTHON:-python}" -I "$HERE/mkrelease.py" "$V" "$OUT" --python-dir "$PY_EMBED_DIR"
+    fi
+    exit 0
+fi
 RELEASE_TAG="$V" DIST="$OUT" sh "$HERE/build_exe.sh"
 PROG=$("${PYTHON:-python}" -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["program"])' "$HERE/game.json")
 ZIP="$OUT/$(printf '%s' "$PROG" | tr -d ' :')-$V-Windows-x64.zip"
