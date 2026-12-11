@@ -1,5 +1,7 @@
 # WRC: World Rally Championship — PC recompilation
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 > **Early work in progress, but playable.** Rallies, stages and time trials
 > play from start to finish, with sound, saves and the game's own menus.
 > Install it with [RecompLauncher](https://recomplauncher.com) from the
@@ -12,6 +14,17 @@ USA, SLUS-20419). The game's own program is translated to C and compiled for
 the PC. It is not an emulator: the game code runs natively, and a small runtime
 stands in for the PS2 hardware. Graphics run on your GPU through OpenGL or
 Vulkan.
+
+## How to play
+
+1. Get [RecompLauncher](https://recomplauncher.com) and add this game from its catalog, or from
+   the [latest release](https://github.com/ADHD-TISM/WRC-Recomp/releases) (Settings > Bring Your
+   Games > Pick a Folder, with the release zip unpacked).
+2. Pick your own disc image: **WRC: World Rally Championship, USA (SLUS-20419), version 1.00**, as an
+   `.iso`. A copy that matches the Redump dump is marked verified.
+3. Run the setup step with the download box ticked. It downloads the C compiler and this project's
+   source (about 190 MB) and builds the game in about a minute.
+4. Press Play. Settings are on the game's page and in the in-game menu (Esc).
 
 **No game data is included.** You need your own copy of the game. The build
 reads the code from your disc and generates the C sources on your PC.
@@ -33,6 +46,9 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
   4x, the game's own widescreen mode, windowed or full screen, V-Sync.
 - An in-game settings menu (Esc).
+- RecompLauncher: setup and play from the launcher, its settings page, Close Game,
+  Big Picture mode (the game starts full screen there), and a disc check
+  against Redump.
 - Game folders and disc image names with any letters (Windows 10 version
   1903 or later).
 
