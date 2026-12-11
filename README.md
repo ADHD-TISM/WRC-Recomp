@@ -1,6 +1,6 @@
 # WRC: World Rally Championship — PC recompilation
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/game/wrc-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 > **Early work in progress, but playable.** Rallies, stages and time trials
 > play from start to finish, with sound, saves and the game's own menus.
@@ -17,11 +17,13 @@ Vulkan.
 
 ## How to play
 
-1. Get [RecompLauncher](https://recomplauncher.com) and add this game from its catalog, or from
+1. Get [RecompLauncher](https://recomplauncher.com) and add this game from
+   [its catalog page](https://recomplauncher.com/game/wrc-recomp), or from
    the [latest release](https://github.com/ADHD-TISM/WRC-Recomp/releases) (Settings > Bring Your
    Games > Pick a Folder, with the release zip unpacked).
 2. Pick your own disc image: **WRC: World Rally Championship, USA (SLUS-20419), version 1.00**, as an
-   `.iso`. A copy that matches the Redump dump is marked verified.
+   `.iso`, or a `.chd` that RecompLauncher turns into an `.iso` beside it. A copy that matches the
+   Redump dump is marked verified.
 3. Run the setup step with the download box ticked. It downloads the C compiler and this project's
    source (about 190 MB) and builds the game in about a minute.
 4. Press Play. Settings are on the game's page and in the in-game menu (Esc).
