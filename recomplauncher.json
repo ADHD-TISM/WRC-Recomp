@@ -319,6 +319,12 @@
           "set": {
             "filter": "sharp"
           }
+        },
+        {
+          "label": "FSR 1",
+          "set": {
+            "filter": "fsr"
+          }
         }
       ],
       "defaults": {

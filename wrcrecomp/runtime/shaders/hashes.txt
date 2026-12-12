@@ -1,5 +1,7 @@
 # sha256 of source + compiler options (-V --target-env vulkan1.2), checked by tools/shaders.py check
 4ff8e1a49ce9f658bd4ea1206d7728773a02015f8a09c987266567dd532466b7  area.frag
+e16413677591fad6b575c6d60caa400f1ab8ef4fd28fefdc02a2c0331f6c4644  fsr_easu.frag
+525d67893e555b8d3823369640b11bf7bdddb211ecf0fca55376ff7a553d0999  fsr_rcas.frag
 dce80de16ff6b0ec6b0fb2348b7e99b983e23a3c5e4b85bc8c530f147b67e075  gs_draw.frag
 6c2507314c9cb238f7e2d02529096ef66b14e29dfba5b484428bcd08c58dac70  gs_draw.vert
 aec25291c3727c65cafaebee1f545aa9c3b642637b42ef4939899ed1089eddf7  gs_resolve.frag

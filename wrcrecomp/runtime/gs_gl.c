@@ -26,6 +26,7 @@
 #include "rt.h"
 #include "gs.h"
 #include "config.h"
+#include "gs_fsr_gl.h"   /* FSR 1's two shaders (AMD, MIT), made by tools/shaders.py */
 #include "gsdev.h"
 #include <x86intrin.h>
 #include <math.h>
@@ -976,6 +977,7 @@ static GLuint wprog; static GLint wu_dst, wu_src, wu_tex, wu_old, wu_wrap, wu_ma
  * When the picture is enlarged it is one bilinear tap, as before. */
 static GLuint pprog; static GLint pu_dst, pu_src, pu_tex;
 static GLuint sprog; static GLint su_dst, su_src;   /* sharp bilinear */
+static GLuint eprog, rprog; static GLint eu_dst, eu_src, ru_dst, ru_src;   /* FSR 1: upscale, sharpen */
 static const char *pfs_src =
     "#version 330 core\n"
     "uniform sampler2D u_tex; in vec2 v_uv; out vec4 o;\n"
@@ -1821,6 +1823,9 @@ static void apply_scale(int s) {
     S = s;
 }
 
+/* FSR 1 upscales: it draws where the picture grows in height and is not shrunk by half or more in width; else Smooth */
+static int fsr_applies(float in_w, float in_h, int out_w, int out_h) { return out_h > in_h && in_w < 1.5f * out_w; }
+
 /* The smallest internal resolution that gives the picture on screen at least one rendered pixel per screen pixel.
  * The display is 512 x 224 GS pixels, so the lines decide: 1440 lines of picture need 7x, 960 need 5x. */
 static int match_scale(int cw, int ch) {
@@ -2008,8 +2013,40 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
         static int bil = -1; if (bil < 0) bil = getenv("GS_PRESENT_BILINEAR") != 0;   /* old filter, for comparison */
+        int fsr = 0;
+        if (filter == FILTER_FSR && !bil) {       /* FSR 1 where the picture is enlarged; else as Smooth */
+            GLint tw = 0, th = 0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &tw);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
+            static GLuint ft, ffbo; static int fw, fh;
+            if (eprog && vw > 0 && vh > 0 && fsr_applies((u1 - u0) * tw, (v1 - v0) * th, vw, vh)) {
+                if (!ft || fw != vw || fh != vh) {
+                    if (ft) cglDeleteTextures(1, &ft);
+                    ft = new_tex(vw, vh, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE); fw = vw; fh = vh;
+                    if (!ffbo) glGenFramebuffers(1, &ffbo);
+                    glBindFramebuffer(GL_FRAMEBUFFER, ffbo);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ft, 0);
+                }
+                glBindFramebuffer(GL_FRAMEBUFFER, ffbo);
+                glViewport(0, 0, vw, vh);
+                cglUseProgram(eprog);
+                glUniform4f(eu_dst, -1, -1, 1, 1);           /* rows as the source has them */
+                glUniform4f(eu_src, u0, v0, u1, v1);
+                cglBindTexture(GL_TEXTURE_2D, src);
+                cglBindVertexArray(vao);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                glBindFramebuffer(GL_FRAMEBUFFER, vkmode ? vk_fbo : 0);
+                glViewport((cw - vw) / 2, (ch - vh) / 2, vw, vh);
+                cglBindTexture(GL_TEXTURE_2D, ft);
+                fsr = 1;
+            } else filter = FILTER_SMOOTH;
+        }
         GLuint fprog = bil ? 0 : filter == FILTER_SMOOTH ? pprog : filter == FILTER_SHARP ? sprog : 0;   /* else one tap */
-        if (fprog) {                              /* area (supersampling) or sharp bilinear */
+        if (fsr) {                                /* sharpen the upscaled image into the window */
+            cglUseProgram(rprog);
+            glUniform4f(ru_dst, -1, 1, 1, -1);
+            glUniform4f(ru_src, 0, 0, 1, 1);
+        } else if (fprog) {                       /* area (supersampling) or sharp bilinear */
             cglUseProgram(fprog);
             glUniform4f(filter == FILTER_SHARP ? su_dst : pu_dst, -1, 1, 1, -1);
             glUniform4f(filter == FILTER_SHARP ? su_src : pu_src, u0, v0, u1, v1);
@@ -2020,6 +2057,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         }
         cglBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (fsr) cglBindTexture(GL_TEXTURE_2D, src);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
@@ -2217,6 +2255,12 @@ int gsgl_init(int show_window, int scale) {
         su_dst = glGetUniformLocation(sprog, "u_dst"); su_src = glGetUniformLocation(sprog, "u_src");
         cglUseProgram(sprog); glUniform1i(glGetUniformLocation(sprog, "u_tex"), 0);
     } else LOG("gs: sharp-bilinear shader failed; presenting with one bilinear tap\n");
+    if ((eprog = link(cvs_src, gl_fsr_easu_frag)) && (rprog = link(cvs_src, gl_fsr_rcas_frag))) {
+        eu_dst = glGetUniformLocation(eprog, "u_dst"); eu_src = glGetUniformLocation(eprog, "u_src");
+        cglUseProgram(eprog); glUniform1i(glGetUniformLocation(eprog, "u_tex"), 0);
+        ru_dst = glGetUniformLocation(rprog, "u_dst"); ru_src = glGetUniformLocation(rprog, "u_src");
+        cglUseProgram(rprog); glUniform1i(glGetUniformLocation(rprog, "u_tex"), 0);
+    } else { eprog = 0; LOG("gs: FSR 1 shaders failed; its filter draws as Smooth\n"); }
     if ((wprog = link(cvs_src, wfs_src))) {
         wu_dst = glGetUniformLocation(wprog, "u_dst"); wu_src = glGetUniformLocation(wprog, "u_src");
         wu_tex = glGetUniformLocation(wprog, "u_tex");

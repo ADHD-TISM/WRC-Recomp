@@ -32,7 +32,7 @@
   ["window_size", "auto", "Window size in pixels (WxH), or auto"],
   ["widescreen", "0", "1 = the game's own 16:9 (anamorphic) mode, shown at 16:9"],
   ["aspect", "4:3", "4:3 = console shape with black bars, stretch = fill the window"],
-  ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear or sharp (sharp bilinear)"],
+  ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear) or fsr (FSR 1)"],
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
   ["skip_intro", "0", "1 = skip the intro movie (the logos still show)"],
   ["volume", "100", "Game sound volume in percent"],
@@ -113,7 +113,8 @@
      { "label": "Smooth", "set": { "filter": "smooth" } },
      { "label": "Sharp pixels", "set": { "filter": "nearest" } },
      { "label": "Bilinear", "set": { "filter": "bilinear" } },
-     { "label": "Sharp bilinear", "set": { "filter": "sharp" } }
+     { "label": "Sharp bilinear", "set": { "filter": "sharp" } },
+     { "label": "FSR 1", "set": { "filter": "fsr" } }
     ],
     "defaults": { "filter": "smooth" }
    },

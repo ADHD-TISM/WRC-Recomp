@@ -195,7 +195,7 @@ static VkBuffer stg; static VkDeviceMemory stg_mem; static void *stg_map; static
 static int sc_broken;
 static VkSemaphore old_sem[256]; static int n_old_sem;   /* present semaphores of earlier swapchains */
 /* the in-game menu is drawn into the swapchain image after the picture is blitted (vkd_present) */
-static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe, sharp_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
+static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe, sharp_pipe, easu_pipe, rcas_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
 static VkImageView sview[16]; static VkFramebuffer sfb[16];
 static void destroy_menu_fbs(void) {
     for (int i = 0; i < 16; i++) {
@@ -1072,7 +1072,7 @@ static int menu_setup(void) {
     VkDescriptorSetLayoutBinding lb = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
     VkDescriptorSetLayoutCreateInfo li = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &lb };
     if (vkCreateDescriptorSetLayout(vkc.dev, &li, NULL, &menu_dsl) != VK_SUCCESS) { menu_dsl = VK_NULL_HANDLE; menu_cleanup(); return 0; }
-    VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 32 };   /* quad.vert: dst, src */
+    VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32 };   /* quad.vert: dst, src; fsr_easu.frag reads src */
     VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &menu_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     if (vkCreatePipelineLayout(vkc.dev, &pli, NULL, &menu_pl) != VK_SUCCESS) { menu_pl = VK_NULL_HANDLE; menu_cleanup(); return 0; }
     VkShaderModule vs = vk_make_module(spv_quad_vert, sizeof spv_quad_vert / 4), fs = vk_make_module(spv_menu_frag, sizeof spv_menu_frag / 4),
@@ -1110,6 +1110,20 @@ static int menu_setup(void) {
             sharp_pipe = VK_NULL_HANDLE;
             LOG("vk: no sharp-bilinear present pipeline: a bilinear blit is used\n");
         }
+    }
+    if (r == VK_SUCCESS) {   /* FSR 1: the upscale into an image of its own, then the sharpening into the window */
+        VkShaderModule es = vk_make_module(spv_fsr_easu_frag, sizeof spv_fsr_easu_frag / 4), rs2 = vk_make_module(spv_fsr_rcas_frag, sizeof spv_fsr_rcas_frag / 4);
+        ba.blendEnable = VK_FALSE;
+        if (es && rs2) {
+            st[1].module = rs2;
+            if (vkCreateGraphicsPipelines(vkc.dev, VK_NULL_HANDLE, 1, &gp, NULL, &rcas_pipe) != VK_SUCCESS) rcas_pipe = VK_NULL_HANDLE;
+            st[1].module = es; gp.renderPass = render_pass(DF_RGBA8, 0);
+            if (vkCreateGraphicsPipelines(vkc.dev, VK_NULL_HANDLE, 1, &gp, NULL, &easu_pipe) != VK_SUCCESS) easu_pipe = VK_NULL_HANDLE;
+            gp.renderPass = menu_rp;
+        }
+        if (!easu_pipe || !rcas_pipe) LOG("vk: no FSR 1 present pipelines: its filter draws as Smooth\n");
+        if (es) vkDestroyShaderModule(vkc.dev, es, NULL);
+        if (rs2) vkDestroyShaderModule(vkc.dev, rs2, NULL);
     }
     vkDestroyShaderModule(vkc.dev, vs, NULL); vkDestroyShaderModule(vkc.dev, fs, NULL); if (afs) vkDestroyShaderModule(vkc.dev, afs, NULL);
     if (sfs) vkDestroyShaderModule(vkc.dev, sfs, NULL);
@@ -1160,7 +1174,7 @@ static int draw_screen(uint32_t idx, dtex area, VkPipeline pipe, const float *uv
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, menu_pl, 0, 1, &aset, 0, NULL);
         float pc[8] = { -1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3] };   /* GS row 0 at the top */
-        vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
+        vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
         vkCmdDraw(c, 4, 1, 0, 0);
     }
     if (menu) {
@@ -1169,12 +1183,41 @@ static int draw_screen(uint32_t idx, dtex area, VkPipeline pipe, const float *uv
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, menu_pipe);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, menu_pl, 0, 1, &mset, 0, NULL);
         float pc[8] = { rect[0], rect[1], rect[2], rect[3], 0, 0, 1, 1 };
-        vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
+        vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
         vkCmdDraw(c, 4, 1, 0, 0);
     }
     vkCmdEndRenderPass(c);
     { int vb = bound_vb; state_forget(); bound_vb = vb; }   /* another pipeline and layout were bound */
     return 1;
+}
+/* FSR 1's first pass: src's rectangle uv, upscaled into an image of w x h; 0 if it cannot */
+static dtex fsr_upscale(dtex src, const float *uv, int w, int h) {
+    static dtex img_; static int iw, ih;
+    if (iw != w || ih != h) {   /* a size that could not be made is not tried again every frame */
+        if (img_) vkd_tex_free(img_);
+        img_ = vkd_tex_new(w, h, DF_RGBA8); iw = w; ih = h;
+    }
+    if (!img_ || !IM(img_) || !IM(src)) return 0;
+    VkDescriptorSet set = quad_set(src);
+    VkFramebuffer fb = set ? framebuffer(img_, 0) : VK_NULL_HANDLE;
+    if (!fb) return 0;
+    barrier_to(src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier_to(img_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    end_pass();
+    VkCommandBuffer c = cmd();
+    VkRenderPassBeginInfo rb = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = render_pass(DF_RGBA8, 0), .framebuffer = fb,
+        .renderArea = { { 0, 0 }, { (uint32_t)w, (uint32_t)h } } };
+    vkCmdBeginRenderPass(c, &rb, VK_SUBPASS_CONTENTS_INLINE);
+    VkViewport vp = { 0, 0, (float)w, (float)h, 0, 1 }; VkRect2D sc = { { 0, 0 }, { (uint32_t)w, (uint32_t)h } };
+    vkCmdSetViewport(c, 0, 1, &vp); vkCmdSetScissor(c, 0, 1, &sc);
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, easu_pipe);
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, menu_pl, 0, 1, &set, 0, NULL);
+    float pc[8] = { -1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3] };
+    vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+    vkCmdDraw(c, 4, 1, 0, 0);
+    vkCmdEndRenderPass(c);
+    { int vb = bound_vb; state_forget(); bound_vb = vb; }
+    return img_;
 }
 /* present: the picture's rectangle (u, v in 0..1 of src) into the window viewport, then the swapchain */
 static int make_swapchain(int cw, int ch);
@@ -1194,6 +1237,14 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
     if (vy < 0) { vh += vy; vy = 0; }
     if (vx + vw > cw) vw = cw - vx;
     if (vy + vh > ch) vh = ch - vy;
+    /* FSR 1's upscale: once, and before the first image is acquired (making its image or framebuffer may submit,
+       which must not take recorded swapchain work with it) */
+    dtex up = 0;
+    if (filter == FILTER_FSR && !no_area() && menu_setup() && easu_pipe && rcas_pipe && vw > 0 && vh > 0) {
+        vimg *sm = IM(src);
+        const float uv[4] = { u0, v0, u1, v1 };
+        if (sm && vh > (v1 - v0) * sm->h && (u1 - u0) * sm->w < 1.5f * vw) up = fsr_upscale(src, uv, vw, vh);
+    }
     if (repeat < 1) repeat = 1;
     for (int rep = 0; rep < repeat; rep++) {
         uint32_t idx;
@@ -1212,6 +1263,11 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
         VkPipeline pipe = VK_NULL_HANDLE;   /* Smooth and Sharp bilinear draw through a shader; the others blit */
         if (pic && !no_area() && menu_setup()) pipe = filter == FILTER_SMOOTH ? area_pipe : filter == FILTER_SHARP ? sharp_pipe : VK_NULL_HANDLE;
         dtex area = pipe ? src : 0;
+        float auv[4] = { u0, v0, u1, v1 };
+        if (pic && !no_area() && filter == FILTER_FSR) {
+            if (up) { area = up; pipe = rcas_pipe; auv[0] = auv[1] = 0; auv[2] = auv[3] = 1; }
+            else if (menu_setup() && area_pipe) { area = src; pipe = area_pipe; }   /* not enlarged: as Smooth */
+        }
         VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
             .srcOffsets = { { (int)(u0 * (m ? m->w : 0) + 0.5f), (int)(v0 * (m ? m->h : 0) + 0.5f), 0 }, { (int)(u1 * (m ? m->w : 0) + 0.5f), (int)(v1 * (m ? m->h : 0) + 0.5f), 1 } },
             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { vx, y0, 0 }, { vx + vw, y0 + vh, 1 } } };
@@ -1221,8 +1277,8 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
             vkCmdBlitImage(c, m->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, filter != FILTER_NEAREST ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
         }
-        float uv[4] = { u0, v0, u1, v1 }; int vr[4] = { vx, y0, vw, vh };
-        int passed = (area || menu) && draw_screen(idx, area, pipe, uv, vr, menu, mrect);
+        int vr[4] = { vx, y0, vw, vh };
+        int passed = (area || menu) && draw_screen(idx, area, pipe, auv, vr, menu, mrect);
         c = cmd();
         if (area && !passed) {   /* no pass (nothing recorded, still TRANSFER_DST): the old bilinear blit */
             barrier_to(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); c = cmd();

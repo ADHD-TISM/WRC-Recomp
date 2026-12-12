@@ -128,3 +128,7 @@ needs.
 This project contains no game code, art, sound or data. WRC: World Rally
 Championship is a trademark of its owners. This project is not affiliated
 with or endorsed by them.
+
+The FSR 1 picture filter is AMD FidelityFX Super Resolution 1.0 (MIT licence,
+`wrcrecomp/runtime/fsr/`). The Vulkan headers in `wrcrecomp/runtime/vulkan/`
+are from Khronos (Apache-2.0 or MIT).

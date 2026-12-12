@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 extern const uint32_t spv_area_frag[790];
+extern const uint32_t spv_fsr_easu_frag[9939];
+extern const uint32_t spv_fsr_rcas_frag[4416];
 extern const uint32_t spv_gs_draw_frag[5793];
 extern const uint32_t spv_gs_draw_vert[779];
 extern const uint32_t spv_gs_resolve_frag[550];

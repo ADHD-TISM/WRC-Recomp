@@ -24,7 +24,7 @@ void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's b
 #define SCALE_MAX 8
 #define SCALE_MATCH (-1)
 /* the present filters, in the menu's order */
-enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_COUNT };
+enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_FSR, FILTER_COUNT };
 
 typedef struct {
     int scale;             /* internal resolution 1..8, SCALE_MATCH = what the window needs (0 = leave the command line's) */
