@@ -27,7 +27,7 @@
                 "RecompLauncher's settings for the game and the game's own menu (Esc) edit it; updates never replace it."],
  "ini_defaults": [
   ["renderer", "vulkan", "vulkan or opengl: how the 3D is drawn"],
-  ["scale", "2", "Internal 3D resolution: 1 = original PS2, 2-4 = sharper"],
+  ["scale", "2", "Internal 3D resolution: 1 = original PS2, 2-8 = sharper, auto = what the screen needs"],
   ["fullscreen", "0", "1 = start in fullscreen (F11 or Alt+Enter switches while playing)"],
   ["window_size", "auto", "Window size in pixels (WxH), or auto"],
   ["widescreen", "0", "1 = the game's own 16:9 (anamorphic) mode, shown at 16:9"],
@@ -53,12 +53,17 @@
    },
    {
     "id": "scale", "label": "Internal resolution", "group": "Picture",
-    "help": "How sharp the 3D is drawn. 1x is the PS2's own; 2x to 4x also smooth the edges.",
+    "help": "How sharp the 3D is drawn. 1x is the PS2's own; 2x to 8x also smooth the edges. Match screen picks what the window needs.",
     "choices": [
      { "label": "1x (original)", "set": { "scale": "1" } },
      { "label": "2x", "set": { "scale": "2" } },
      { "label": "3x", "set": { "scale": "3" } },
-     { "label": "4x", "set": { "scale": "4" } }
+     { "label": "4x", "set": { "scale": "4" } },
+     { "label": "5x", "set": { "scale": "5" } },
+     { "label": "6x", "set": { "scale": "6" } },
+     { "label": "7x", "set": { "scale": "7" } },
+     { "label": "8x", "set": { "scale": "8" } },
+     { "label": "Match screen", "set": { "scale": "auto" } }
     ],
     "defaults": { "scale": "2" }
    },

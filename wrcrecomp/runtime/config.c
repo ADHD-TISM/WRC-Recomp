@@ -103,7 +103,7 @@ static char *trim(char *s) {
 static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on") || !_stricmp(v, "true") || !_stricmp(v, "yes"); }
 
 static void set(const char *k, char *v, int line) {
-    if (!_stricmp(k, "scale")) { int n = atoi(v); if (n >= 1 && n <= 4) g_cfg.scale = n; }
+    if (!_stricmp(k, "scale")) { int n = atoi(v); if (!_stricmp(v, "auto")) g_cfg.scale = SCALE_MATCH; else if (n >= 1 && n <= SCALE_MAX) g_cfg.scale = n; }
     else if (!_stricmp(k, "window_size")) {
         int w, h;
         if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) { g_cfg.window_w = w; g_cfg.window_h = h; }

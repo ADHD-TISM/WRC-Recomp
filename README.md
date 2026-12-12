@@ -46,7 +46,7 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
 - Keyboard and Xbox-style gamepads, with vibration and button remapping;
   a second player on another pad or the keyboard.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
-  4x, the game's own widescreen mode, windowed or full screen, V-Sync.
+  8x or matched to the screen, the game's own widescreen mode, windowed or full screen, V-Sync.
 - An in-game settings menu (Esc).
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,
   Big Picture mode (the game starts full screen there), and a disc check

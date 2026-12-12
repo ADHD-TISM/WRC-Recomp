@@ -542,15 +542,19 @@ void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) {
     memcpy(p, pix, (size_t)w * h * 4);
     end_pass(); barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy bc = { .bufferOffset = off, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageOffset = { x, y, 0 }, .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
-    vkCmdCopyBufferToImage(xfer(), b, IM(t)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+    if (!IM(t)) return;
+    vkCmdCopyBufferToImage(xfer(), b, IM(t)->img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
 }
+int vkd_max_dim(void) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr); return (int)pr.limits.maxImageDimension2D; }
 void vkd_clear_color(dtex t, float r, float g, float b, float a) {
+    if (!IM(t)) return;   /* its allocation failed (logged) */
     barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue c = { .float32 = { r, g, b, a } }; VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     vkCmdClearColorImage(xfer(), IM(t)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &rg);
 }
 void vkd_clear_depth(dtex c, dtex z, float v) {
     (void)c;
+    if (!IM(z)) return;
     barrier_to(z, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearDepthStencilValue d = { v, 0 }; VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
     vkCmdClearDepthStencilImage(xfer(), IM(z)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &d, 1, &rg);
@@ -564,6 +568,7 @@ static dtex scratch_img(dtex *s, int w, int h, int fmt) {   /* a scratch image a
 }
 static dtex upl_img, rd_img;
 static void blit(dtex src, int sx, int sy, int sw, int sh, dtex dst, int dx, int dy, int dw, int dh, VkFilter f) {
+    if (!IM(src) || !IM(dst)) return;
     barrier_to(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); barrier_to(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     vimg *a = IM(src), *b = IM(dst);
     VkImageBlit bl = { .srcSubresource = { vasp(a->fmt), 0, 0, 1 }, .srcOffsets = { { sx, sy, 0 }, { sx + sw, sy + sh, 1 } },
@@ -594,6 +599,7 @@ static int rb_ensure(VkBuffer *b, VkDeviceMemory *m, void **map, size_t *have, s
     *have = need; return 1;
 }
 static void copy_to_buffer(dtex t, int x, int y, int w, int h, VkBuffer b) {
+    if (!IM(t)) return;
     barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     vimg *m = IM(t);
     VkBufferImageCopy bc = { .imageSubresource = { vasp(m->fmt), 0, 0, 1 }, .imageOffset = { x, y, 0 }, .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };

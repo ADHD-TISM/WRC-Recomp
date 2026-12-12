@@ -21,8 +21,11 @@ const char *cfg_pad_key(int b);         /* "pad_cross" */
 void cfg_pad_defaults(void);
 void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's binding */
 
+#define SCALE_MAX 8
+#define SCALE_MATCH (-1)
+
 typedef struct {
-    int scale;             /* internal resolution 1..4 (0 = leave the command line's) */
+    int scale;             /* internal resolution 1..8, SCALE_MATCH = what the window needs (0 = leave the command line's) */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* borderless on the chosen monitor */
     int skip_intro;         /* 1 = press X for the player during the intro movie */

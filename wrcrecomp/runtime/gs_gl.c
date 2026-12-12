@@ -179,6 +179,9 @@ static void cglScissor(GLint x, GLint y, GLsizei w, GLsizei h) {
 static HWND wnd;
 static HDC dc;
 static int shown, S = 2;
+/* want: the resolution setting, 1..SCALE_MAX or SCALE_MATCH. One word, written by the EE (menu) and only read
+   by the GS thread, which makes S follow it at the next present (Codex) */
+static volatile int want = 2, smax = SCALE_MAX;
 static BOOL (WINAPI *swap_interval_fn)(int);
 static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
@@ -253,10 +256,12 @@ static BOOL CALLBACK mon_cb(HMONITOR m, HDC d, LPRECT r, LPARAM p) {
 int gsgl_window_shown(void) { return wnd && shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
 void gsgl_set_fullscreen(int on) { if (wnd && shown) set_fullscreen(wnd, on); }
-static volatile int vsync_recheck, scale_req;
+static volatile int vsync_recheck;
 void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
-void gsgl_request_scale(int s) { scale_req = s; }
-int gsgl_scale(void) { return scale_req ? scale_req : S; }
+void gsgl_request_scale(int s) { want = s; }
+int gsgl_scale(void) { int s = want; return s == SCALE_MATCH ? S : s; }
+int gsgl_scale_match(void) { return want == SCALE_MATCH; }
+int gsgl_scale_max(void) { return smax; }
 int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; }
 
 /* the window's close, at a safe point (the EE between frames or in the menu loop):
@@ -712,6 +717,20 @@ static void handoff_from(target *t, target *o) {
     }
 }
 
+extern int g_vkdev;
+/* the largest scale the device's textures allow: a target is TH (1024) lines of GS pixels */
+int vkd_max_dim(void);
+static int max_scale(void) {
+    static int m;
+    if (!m) {
+        int dim = 0;
+        if (g_vkdev) dim = vkd_max_dim(); else glGetIntegerv(GL_MAX_TEXTURE_SIZE, &dim);
+        m = dim / TH; if (m < 1) m = 1; if (m > SCALE_MAX) m = SCALE_MAX;
+        if (m < SCALE_MAX) LOG("gs: this device's textures allow %dx at most\n", m);
+        smax = m;
+    }
+    return m;
+}
 static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
     target *t = 0;
     for (int i = 0; i < NT; i++) if (!tg[i].used) { t = &tg[i]; break; }
@@ -746,6 +765,7 @@ static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
         if (ho && handoff_ok(o, fbp, fbw, psm)) continue;
         target_download(o); target_free(o);
     }
+    if (S > max_scale()) S = max_scale();   /* before the first target: nothing is made at S yet */
     t->tex = dev_tex_new((int)(t->w * S), TH * S, DF_RGBA8);
     dev_clear_color(t->tex, 0, 0, 0, 0);
     target_upload(t, 0, 0, t->w, t->hmax);
@@ -961,7 +981,7 @@ static const char *pfs_src =
     "void main() {\n"
     "  vec2 ts = vec2(textureSize(u_tex, 0));\n"
     "  vec2 fp = max(abs(vec2(dFdx(v_uv.x), dFdy(v_uv.y))), abs(vec2(dFdy(v_uv.x), dFdx(v_uv.y)))) * ts;\n"
-    "  ivec2 n = ivec2(clamp(ceil(fp / 2.0), vec2(1.0), vec2(4.0)));\n"
+    "  ivec2 n = ivec2(clamp(ceil(fp / 2.0), vec2(1.0), vec2(8.0)));\n"
     "  vec2 st = fp / ts / vec2(n);\n"
     "  vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;\n"
     "  if (n == ivec2(1)) base = v_uv;\n"
@@ -1779,6 +1799,18 @@ static void apply_scale(int s) {
     S = s;
 }
 
+/* The smallest internal resolution that gives the picture on screen at least one rendered pixel per screen pixel.
+ * The display is 512 x 224 GS pixels, so the lines decide: 1440 lines of picture need 7x, 960 need 5x. */
+static int match_scale(int cw, int ch) {
+    extern int ws_active(void);
+    int ws = ws_active(), an = ws ? 16 : 4, ad = ws ? 9 : 3;
+    int vw = cw, vh = cw * ad / an;
+    if (vh > ch) { vh = ch; vw = ch * an / ad; }
+    if (g_cfg.stretch) { vw = cw; vh = ch; }
+    int sx = (vw + 511) / 512, sy = (vh + 223) / 224, s = sx > sy ? sx : sy;
+    return s < 1 ? 1 : s > SCALE_MAX ? SCALE_MAX : s;
+}
+
 /* the in-game menu over the picture (menu.c draws the bitmap) */
 void menu_size(int *w, int *h); void menu_render(u32 *pix); int menu_version(void);
 static void menu_overlay(int cw, int ch) {
@@ -1817,7 +1849,16 @@ static void menu_overlay(int cw, int ch) {
 }
 
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
-    if (scale_req && scale_req != S) apply_scale(scale_req);
+    {
+        int s = want;
+        if (s == SCALE_MATCH) {
+            RECT mr = { 0 };
+            if (shown && wnd) GetClientRect(wnd, &mr);
+            s = mr.right > 0 && mr.bottom > 0 ? match_scale(mr.right, mr.bottom) : S;   /* no window, minimised: stays */
+        }
+        if (s > max_scale()) s = max_scale();
+        if (s != S) apply_scale(s);
+    }
     gsgl_flush();
     async_issue_all();   /* this frame's texture-read rows: read back without waiting, used next frame */
     shot_frame++;
@@ -2067,7 +2108,8 @@ int gsgl_init(int show_window, int scale) {
         const char *e = getenv("GS_RENDERER");
         if (((e && !strcmp(e, "vulkan")) || (!e && g_cfg.vulkan)) && gsvk_init() && !vkd_init()) LOG("vk: the device cannot draw; OpenGL draws\n");
     }
-    S = scale < 1 ? 1 : scale > 4 ? 4 : scale;
+    want = scale == SCALE_MATCH ? SCALE_MATCH : scale < 1 ? 1 : scale > SCALE_MAX ? SCALE_MAX : scale;
+    S = want == SCALE_MATCH ? 2 : want;   /* match: set at the first present with a window */
     shown = show_window;
     shot_dir = getenv("GS_SHOT");
     if (getenv("GS_SHOT_EVERY")) shot_every = atoi(getenv("GS_SHOT_EVERY"));
