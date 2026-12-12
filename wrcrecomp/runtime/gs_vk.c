@@ -14,6 +14,7 @@
 #include "vk_ctx.h"
 #include "vulkan/vulkan_win32.h"
 #include "rt.h"
+#include "config.h"
 #include "gs_vk_spv.h"
 
 #define X(n) PFN_##n n;
@@ -194,7 +195,7 @@ static VkBuffer stg; static VkDeviceMemory stg_mem; static void *stg_map; static
 static int sc_broken;
 static VkSemaphore old_sem[256]; static int n_old_sem;   /* present semaphores of earlier swapchains */
 /* the in-game menu is drawn into the swapchain image after the picture is blitted (vkd_present) */
-static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
+static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe, sharp_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
 static VkImageView sview[16]; static VkFramebuffer sfb[16];
 static void destroy_menu_fbs(void) {
     for (int i = 0; i < 16; i++) {
@@ -1075,8 +1076,9 @@ static int menu_setup(void) {
     VkPipelineLayoutCreateInfo pli = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &menu_dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     if (vkCreatePipelineLayout(vkc.dev, &pli, NULL, &menu_pl) != VK_SUCCESS) { menu_pl = VK_NULL_HANDLE; menu_cleanup(); return 0; }
     VkShaderModule vs = vk_make_module(spv_quad_vert, sizeof spv_quad_vert / 4), fs = vk_make_module(spv_menu_frag, sizeof spv_menu_frag / 4),
-                   afs = vk_make_module(spv_area_frag, sizeof spv_area_frag / 4);   /* afs may fail: then no area pipeline */
-    if (!vs || !fs) { if (vs) vkDestroyShaderModule(vkc.dev, vs, NULL); if (fs) vkDestroyShaderModule(vkc.dev, fs, NULL); if (afs) vkDestroyShaderModule(vkc.dev, afs, NULL); menu_cleanup(); return 0; }
+                   afs = vk_make_module(spv_area_frag, sizeof spv_area_frag / 4),   /* afs may fail: then no area pipeline */
+                   sfs = vk_make_module(spv_sharp_frag, sizeof spv_sharp_frag / 4);
+    if (!vs || !fs) { if (vs) vkDestroyShaderModule(vkc.dev, vs, NULL); if (fs) vkDestroyShaderModule(vkc.dev, fs, NULL); if (afs) vkDestroyShaderModule(vkc.dev, afs, NULL); if (sfs) vkDestroyShaderModule(vkc.dev, sfs, NULL); menu_cleanup(); return 0; }
     VkPipelineShaderStageCreateInfo st[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" } };
@@ -1102,7 +1104,15 @@ static int menu_setup(void) {
             LOG("vk: no area-filter present pipeline: Smooth uses a bilinear blit\n");
         }
     }
+    if (r == VK_SUCCESS && sfs) {   /* the same, sharp bilinear */
+        ba.blendEnable = VK_FALSE; st[1].module = sfs;
+        if (vkCreateGraphicsPipelines(vkc.dev, VK_NULL_HANDLE, 1, &gp, NULL, &sharp_pipe) != VK_SUCCESS) {
+            sharp_pipe = VK_NULL_HANDLE;
+            LOG("vk: no sharp-bilinear present pipeline: a bilinear blit is used\n");
+        }
+    }
     vkDestroyShaderModule(vkc.dev, vs, NULL); vkDestroyShaderModule(vkc.dev, fs, NULL); if (afs) vkDestroyShaderModule(vkc.dev, afs, NULL);
+    if (sfs) vkDestroyShaderModule(vkc.dev, sfs, NULL);
     if (r != VK_SUCCESS) { LOG("vk: cannot make the present pipelines (%d)\n", (int)r); menu_pipe = VK_NULL_HANDLE; menu_cleanup(); return 0; }
     return 1;
 }
@@ -1129,7 +1139,7 @@ static VkDescriptorSet quad_set(dtex t) {
     vkUpdateDescriptorSets(vkc.dev, 1, &w, 0, NULL);
     return set;
 }
-static int draw_screen(uint32_t idx, dtex area, const float *uv, const int *vr, dtex menu, const float *rect) {
+static int draw_screen(uint32_t idx, dtex area, VkPipeline pipe, const float *uv, const int *vr, dtex menu, const float *rect) {
     if (!IM(area)) area = 0;
     if (!IM(menu)) menu = 0;
     if ((!area && !menu) || !menu_setup()) return 0;
@@ -1147,7 +1157,7 @@ static int draw_screen(uint32_t idx, dtex area, const float *uv, const int *vr, 
     if (area) {
         VkViewport vp = { (float)vr[0], (float)vr[1], (float)vr[2], (float)vr[3], 0, 1 }; VkRect2D sc = { { vr[0], vr[1] }, { (uint32_t)vr[2], (uint32_t)vr[3] } };
         vkCmdSetViewport(c, 0, 1, &vp); vkCmdSetScissor(c, 0, 1, &sc);
-        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, area_pipe);
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, menu_pl, 0, 1, &aset, 0, NULL);
         float pc[8] = { -1, -1, 1, 1, uv[0], uv[1], uv[2], uv[3] };   /* GS row 0 at the top */
         vkCmdPushConstants(c, menu_pl, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
@@ -1169,7 +1179,7 @@ static int draw_screen(uint32_t idx, dtex area, const float *uv, const int *vr, 
 /* present: the picture's rectangle (u, v in 0..1 of src) into the window viewport, then the swapchain */
 static int make_swapchain(int cw, int ch);
 static int no_area(void) { static int v = -1; if (v < 0) v = getenv("GS_PRESENT_BILINEAR") != 0; return v; }   /* the old filter, for comparison */
-void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int smooth, int repeat, dtex menu, const float *mrect) {
+void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect) {
     if (!surf || cw <= 0 || ch <= 0) { submit(0, 0); return; }
     if (!swap || sc_broken || (int)sext.width != cw || (int)sext.height != ch) { sc_broken = 0; vkDeviceWaitIdle(vkc.dev); if (!make_swapchain(cw, ch)) { submit(0, 0); return; } }
     if ((int)sext.width != cw || (int)sext.height != ch) {
@@ -1199,18 +1209,20 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
         vimg *m = IM(src);
         int y0 = ch - (vy + vh);   /* the viewport is given from the bottom-left (GL) */
         int pic = m && vw > 0 && vh > 0;
-        dtex area = pic && smooth && !no_area() && menu_setup() && area_pipe ? src : 0;   /* else Smooth blits bilinear */
+        VkPipeline pipe = VK_NULL_HANDLE;   /* Smooth and Sharp bilinear draw through a shader; the others blit */
+        if (pic && !no_area() && menu_setup()) pipe = filter == FILTER_SMOOTH ? area_pipe : filter == FILTER_SHARP ? sharp_pipe : VK_NULL_HANDLE;
+        dtex area = pipe ? src : 0;
         VkImageBlit bl = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
             .srcOffsets = { { (int)(u0 * (m ? m->w : 0) + 0.5f), (int)(v0 * (m ? m->h : 0) + 0.5f), 0 }, { (int)(u1 * (m ? m->w : 0) + 0.5f), (int)(v1 * (m ? m->h : 0) + 0.5f), 1 } },
             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstOffsets = { { vx, y0, 0 }, { vx + vw, y0 + vh, 1 } } };
-        if (pic && !area) {   /* Sharp: nearest blit */
+        if (pic && !area) {   /* Sharp pixels and Bilinear blit; so do the shader filters without their pipeline */
             barrier_to(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); c = cmd();
             vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-            vkCmdBlitImage(c, m->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, smooth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+            vkCmdBlitImage(c, m->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, filter != FILTER_NEAREST ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
         }
         float uv[4] = { u0, v0, u1, v1 }; int vr[4] = { vx, y0, vw, vh };
-        int passed = (area || menu) && draw_screen(idx, area, uv, vr, menu, mrect);
+        int passed = (area || menu) && draw_screen(idx, area, pipe, uv, vr, menu, mrect);
         c = cmd();
         if (area && !passed) {   /* no pass (nothing recorded, still TRANSFER_DST): the old bilinear blit */
             barrier_to(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); c = cmd();

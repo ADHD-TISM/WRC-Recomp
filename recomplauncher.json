@@ -294,7 +294,7 @@
       "id": "filter",
       "label": "Picture filter",
       "group": "Picture",
-      "help": "How the picture is enlarged to the window.",
+      "help": "How the picture is scaled to the window.",
       "choices": [
         {
           "label": "Smooth",
@@ -306,6 +306,18 @@
           "label": "Sharp pixels",
           "set": {
             "filter": "nearest"
+          }
+        },
+        {
+          "label": "Bilinear",
+          "set": {
+            "filter": "bilinear"
+          }
+        },
+        {
+          "label": "Sharp bilinear",
+          "set": {
+            "filter": "sharp"
           }
         }
       ],

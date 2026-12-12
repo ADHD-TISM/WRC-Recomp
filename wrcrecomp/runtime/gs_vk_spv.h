@@ -11,4 +11,5 @@ extern const uint32_t spv_menu_frag[138];
 extern const uint32_t spv_quad_vert[404];
 extern const uint32_t spv_selftest_frag[122];
 extern const uint32_t spv_selftest_vert[284];
+extern const uint32_t spv_sharp_frag[1129];
 #endif

@@ -32,7 +32,7 @@
   ["window_size", "auto", "Window size in pixels (WxH), or auto"],
   ["widescreen", "0", "1 = the game's own 16:9 (anamorphic) mode, shown at 16:9"],
   ["aspect", "4:3", "4:3 = console shape with black bars, stretch = fill the window"],
-  ["filter", "smooth", "How the picture is enlarged to the window: smooth or nearest"],
+  ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear or sharp (sharp bilinear)"],
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
   ["skip_intro", "0", "1 = skip the intro movie (the logos still show)"],
   ["volume", "100", "Game sound volume in percent"],
@@ -108,10 +108,12 @@
    },
    {
     "id": "filter", "label": "Picture filter", "group": "Picture",
-    "help": "How the picture is enlarged to the window.",
+    "help": "How the picture is scaled to the window.",
     "choices": [
      { "label": "Smooth", "set": { "filter": "smooth" } },
-     { "label": "Sharp pixels", "set": { "filter": "nearest" } }
+     { "label": "Sharp pixels", "set": { "filter": "nearest" } },
+     { "label": "Bilinear", "set": { "filter": "bilinear" } },
+     { "label": "Sharp bilinear", "set": { "filter": "sharp" } }
     ],
     "defaults": { "filter": "smooth" }
    },

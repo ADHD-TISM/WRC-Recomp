@@ -975,6 +975,7 @@ static GLuint wprog; static GLint wu_dst, wu_src, wu_tex, wu_old, wu_wrap, wu_ma
  * scale 2-4 is properly supersampled instead of reduced by one bilinear tap.
  * When the picture is enlarged it is one bilinear tap, as before. */
 static GLuint pprog; static GLint pu_dst, pu_src, pu_tex;
+static GLuint sprog; static GLint su_dst, su_src;   /* sharp bilinear */
 static const char *pfs_src =
     "#version 330 core\n"
     "uniform sampler2D u_tex; in vec2 v_uv; out vec4 o;\n"
@@ -988,6 +989,27 @@ static const char *pfs_src =
     "  vec3 acc = vec3(0.0);\n"
     "  for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += texture(u_tex, base + st * vec2(x, y)).rgb;\n"
     "  o = vec4(acc / float(n.x * n.y), 1.0);\n"
+    "}\n";
+static const char *sfs_src =   /* Sharp bilinear, as shaders/sharp.frag */
+    "#version 330 core\n"
+    "uniform sampler2D u_tex; in vec2 v_uv; out vec4 o;\n"
+    "void main() {\n"
+    "  vec2 ts = vec2(textureSize(u_tex, 0));\n"
+    "  vec2 fp = max(abs(vec2(dFdx(v_uv.x), dFdy(v_uv.y))), abs(vec2(dFdy(v_uv.x), dFdx(v_uv.y)))) * ts;\n"
+    "  if (max(fp.x, fp.y) > 1.5) {\n"
+    "    ivec2 n = ivec2(clamp(ceil(fp / 2.0), vec2(1.0), vec2(8.0)));\n"
+    "    vec2 st = fp / ts / vec2(n);\n"
+    "    vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;\n"
+    "    if (n == ivec2(1)) base = v_uv;\n"
+    "    vec3 acc = vec3(0.0);\n"
+    "    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += texture(u_tex, base + st * vec2(x, y)).rgb;\n"
+    "    o = vec4(acc / float(n.x * n.y), 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  vec2 scale = max(floor(1.0 / max(fp, vec2(1e-6)) + 0.01), vec2(1.0));\n"
+    "  vec2 t = v_uv * ts, flat_half = 0.5 - 0.5 / scale, d = fract(t) - 0.5;\n"
+    "  vec2 f = (d - clamp(d, -flat_half, flat_half)) * scale + 0.5;\n"
+    "  o = vec4(texture(u_tex, (floor(t) + f) / ts).rgb, 1.0);\n"
     "}\n";
 static const char *wfs_src =
     "#version 330 core\n"
@@ -1252,7 +1274,7 @@ const u32 *vkd_async_map(void *, int); void vkd_async_unmap(void *, int); void v
 void vkd_read_depth(dtex, dtex, int, int, int, int, float *); void vkd_resolve(dtex, int, int, const int *, const int *, dtex, dtex, int, const u32 *);
 void vkd_draw_batch(const dev_batch *, const gs_vertex *, u32);
 int vkd_init(void); void vkd_end_frame(void);
-void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int smooth, int repeat, dtex menu, const float *mrect);
+void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect);
 dtex dev_tex_new(int w, int h, int f) { return g_vkdev ? vkd_tex_new(w, h, f) : gl_dev_tex_new(w, h, f); }
 void dev_tex_free(dtex t) { if (g_vkdev) vkd_tex_free(t); else gl_dev_tex_free(t); }
 void dev_tex_upload(dtex t, int x, int y, int w, int h, const u32 *p) { if (g_vkdev) vkd_tex_upload(t, x, y, w, h, p); else gl_dev_tex_upload(t, x, y, w, h, p); }
@@ -1940,7 +1962,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
           } }
         if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
         LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
-        vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.smooth, vsync_interval > 0 ? vsync_interval : 1, menu_tex, mrect);
+        vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.filter, vsync_interval > 0 ? vsync_interval : 1, menu_tex, mrect);
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
         swap_wait_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart;
         static LARGE_INTEGER last; static int have_last;
@@ -1982,13 +2004,15 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         cglUseProgram(cprog);
         cglActiveTexture(GL_TEXTURE0);
         cglBindTexture(GL_TEXTURE_2D, src);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, g_cfg.smooth ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, g_cfg.smooth ? GL_LINEAR : GL_NEAREST);
+        int filter = g_cfg.filter;                /* once: the menu may change it meanwhile */
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter == FILTER_NEAREST ? GL_NEAREST : GL_LINEAR);
         static int bil = -1; if (bil < 0) bil = getenv("GS_PRESENT_BILINEAR") != 0;   /* old filter, for comparison */
-        if (g_cfg.smooth && pprog && !bil) {          /* area filter (supersampling at scale 2-4) */
-            cglUseProgram(pprog);
-            glUniform4f(pu_dst, -1, 1, 1, -1);
-            glUniform4f(pu_src, u0, v0, u1, v1);
+        GLuint fprog = bil ? 0 : filter == FILTER_SMOOTH ? pprog : filter == FILTER_SHARP ? sprog : 0;   /* else one tap */
+        if (fprog) {                              /* area (supersampling) or sharp bilinear */
+            cglUseProgram(fprog);
+            glUniform4f(filter == FILTER_SHARP ? su_dst : pu_dst, -1, 1, 1, -1);
+            glUniform4f(filter == FILTER_SHARP ? su_src : pu_src, u0, v0, u1, v1);
         } else {
             glUniform4f(cu_dst, -1, 1, 1, -1);       /* GS row 0 at the top */
             glUniform4f(cu_src, u0, v0, u1, v1);
@@ -2189,6 +2213,10 @@ int gsgl_init(int show_window, int scale) {
         pu_tex = glGetUniformLocation(pprog, "u_tex");
         cglUseProgram(pprog); glUniform1i(pu_tex, 0);
     } else LOG("gs: area-filter present shader failed; presenting with one bilinear tap\n");
+    if ((sprog = link(cvs_src, sfs_src))) {
+        su_dst = glGetUniformLocation(sprog, "u_dst"); su_src = glGetUniformLocation(sprog, "u_src");
+        cglUseProgram(sprog); glUniform1i(glGetUniformLocation(sprog, "u_tex"), 0);
+    } else LOG("gs: sharp-bilinear shader failed; presenting with one bilinear tap\n");
     if ((wprog = link(cvs_src, wfs_src))) {
         wu_dst = glGetUniformLocation(wprog, "u_dst"); wu_src = glGetUniformLocation(wprog, "u_src");
         wu_tex = glGetUniformLocation(wprog, "u_tex");
