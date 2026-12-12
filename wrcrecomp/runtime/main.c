@@ -389,6 +389,11 @@ int main(int argc, char **argv) {
     }
     crash_install(log_is_file);   /* after the log moved to wrc.log */
     { void gsgl_watch_program(void); gsgl_watch_program(); }   /* WRC_WATCH_PID: close when the launcher's program ends */
+    if (!mc_claim()) {
+        LOG("another copy of the game is running from this folder\n");
+        if (show_window) MessageBoxA(NULL, "The game is already running from this folder. Close that one first.", "WRC: World Rally Championship", MB_OK | MB_ICONINFORMATION);
+        return 8;
+    }
     config_load("wrc.ini");
     /* a scripted run (PAD_SCRIPT) ignores connected controllers: a resting or
        bumped pad would add input the script did not ask for */

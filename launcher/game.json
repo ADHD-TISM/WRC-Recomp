@@ -218,7 +218,8 @@
    "4": "The game ran into an instruction the recompiler doesn't handle. Please open an issue on the project's GitHub page with the log.",
    "5": "The graphics could not start. Update your graphics driver, or switch the Renderer setting to the other choice.",
    "6": "The game's graphics thread got a command it does not know. Please open an issue on the project's GitHub page with the log.",
-   "7": "Your disc image is missing, or it is not WRC: World Rally Championship (USA, SLUS-20419). Pick your copy again on the game's page."
+   "7": "Your disc image is missing, or it is not WRC: World Rally Championship (USA, SLUS-20419). Pick your copy again on the game's page.",
+    "8": "The game is already running. Close that one first."
   },
   "looks": {
    "allowed": false,

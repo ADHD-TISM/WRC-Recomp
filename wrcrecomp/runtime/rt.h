@@ -67,3 +67,4 @@ void ipu_stats(void);
 /* main.c */
 ee_fn ee_lookup(u32 addr);
 void call_guest(u32 addr);
+int mc_claim(void);              /* mc.c: the card is this run's alone; 0 = another copy of the game has it */
