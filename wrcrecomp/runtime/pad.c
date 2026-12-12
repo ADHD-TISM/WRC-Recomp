@@ -329,7 +329,7 @@ static u32 ap_scan(float cx, float cz, int *nl) {
 static void autopilot(pad_in *p) {
     static u32 tab, last_line; static int nl, idx, done, lost, driven, stopped, at_end; static float px, pz, speed;
     static u64 last_log, last_scan, held_since;
-    static u32 rc_last; static int rc_still, rev_left, rev_tries, rev_bi;
+    static u32 rc_last; static int rc_still, rev_left, rev_tries, rev_bi, still_f, rev_mode; static float ax, az;
     /* AUTOPILOT=2, rally mode: the script only has to reach the first stage.
        From the first race clock on, the autopilot drives each stage and plays
        the menus between stages itself (Single rally, NOTES "Autopilot"):
@@ -368,7 +368,7 @@ static void autopilot(pad_in *p) {
                 rw_run = rc > rw_last && rc - rw_last <= 4 && rc < 1200 ? rw_run + 1 : 0; rw_last = rc;
                 if (rw_run >= 30) {
                     rstate = 1; rstage++; rw_run = 0;
-                    held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = 0; last_line = 0;
+                    held_since = 0; done = driven = stopped = rc_still = rev_left = rev_tries = still_f = 0; last_line = 0;
                     tab = 0;   /* scan for this stage's road; the last stage's table may still look valid (Codex) */
                     LOG("autopilot: rally: stage %d started at frame %llu, driving\n", rstage, (unsigned long long)g_frame);
                     p->buttons = B_CROSS;
@@ -422,7 +422,7 @@ static void autopilot(pad_in *p) {
     /* nearest point: whole line on a new line, else a window from the last index */
     int lo = 0, hi = np - 1;
     if (line == last_line) { lo = idx - 20 < 0 ? 0 : idx - 20; hi = idx + 60 > np - 1 ? np - 1 : idx + 60; }
-    else { last_line = line; px = cx; pz = cz; speed = 0; }   /* a new section of the road, or a new stage */
+    else { last_line = line; px = cx; pz = cz; speed = 0; ax = cx; az = cz; still_f = 0; }   /* a new section of the road, or a new stage */
     int bi;
     float best = ap_near(L + 4 * lo, hi - lo + 1, cx, cz, &bi); bi += lo;
     if (best > 1600.f && (lo > 0 || hi < np - 1)) best = ap_near(L, np, cx, cz, &bi);   /* lost the car (restart, replay) */
@@ -430,7 +430,7 @@ static void autopilot(pad_in *p) {
     /* hands off whenever the car is off the road (replays, menus) */
     if (best > 1600.f) {
         lost++; px = cx; pz = cz;
-        if (rev_left) { rev_left--; p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE); }   /* a back-up that left the road finishes, straight (Codex) */
+        if (rev_left) { rev_left--; if (rev_mode != 2 && rev_mode != 3) p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE); }   /* a manoeuvre that left the road finishes, straight (Codex) */
         return;
     }
     lost = 0; at_end = bi >= np - 3 ? at_end + 1 : 0;   /* the end of a road section: look for the next one */
@@ -443,15 +443,19 @@ static void autopilot(pad_in *p) {
        steering the other way, then drive on; 5 tries per spot (a spot = no
        progress of 20 points). Without the clock, or out of tries, stopped 4 s
        ends the drive as before. */
-    if (!rev_left && clock_ok && rc_still == 0 && stopped >= 120) {   /* 2 s: near the finish the car stops up to ~50 frames before the clock */
+    /* also stuck: the car jitters against an obstacle (speed 2-3, never under 1) and
+       stays within 6 units of one spot for 3 s. A back-up grows 60 frames per try. */
+    if (driven && (cx - ax) * (cx - ax) + (cz - az) * (cz - az) > 36.f) { ax = cx; az = cz; still_f = 0; }
+    else if (driven) still_f++;
+    if (!rev_left && clock_ok && rc_still == 0 && (stopped >= 120 || still_f >= 180)) {   /* 2 s: near the finish the car stops up to ~50 frames before the clock */
         if (!rev_tries || bi > rev_bi + 20 || bi < rev_bi - 20) { rev_bi = bi; rev_tries = 0; }
-        if (rev_tries < 5) {
-            rev_left = 120; rev_tries++; stopped = 0;
+        if (rev_tries < 12) {
+            rev_mode = rev_tries % 6; rev_left = 120 + 60 * (rev_tries > 5 ? 5 : rev_tries); rev_tries++; stopped = 0; still_f = 0; ax = cx; az = cz;
             LOG("autopilot: stuck at frame %llu (point %d/%d, %.1f off the line): reversing, try %d\n",
                 (unsigned long long)g_frame, bi, np, sqrtf(best), rev_tries);
         }
     }
-    if (stopped >= 240) {
+    if (!rev_left && ((stopped >= 240 && (!clock_ok || rc_still > 0 || rev_tries >= 12)) || (rev_tries >= 12 && still_f >= 600))) {   /* with the clock running, 12 tries; then give up, jitter or not */
         done = 1; p->buttons &= (u16)~B_CROSS;
         LOG("autopilot: stopped 4 s at frame %llu (point %d/%d, %.1f off the line): done, X released\n",
             (unsigned long long)g_frame, bi, np, sqrtf(best));
@@ -467,7 +471,13 @@ static void autopilot(pad_in *p) {
     float fwd = M[8] * tx + M[10] * tz, side = M[0] * tx + M[2] * tz;
     float ang = atan2f(side, fwd);                          /* + = target on the car's right */
     float s = ang / 0.35f; if (s > 1) s = 1; if (s < -1) s = -1;
-    if (rev_left) { rev_left--; s = -s; p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE); }   /* backing up: the nose swings toward the target */
+    if (rev_left) {   /* backing up: the nose swings toward the target; when that fails (wedged), the tries cycle: straight back, full lock forward left/right, full lock back left/right */
+        rev_left--;
+        static const signed char ms[6] = { 0, 0, -1, 1, -1, 1 };
+        if (rev_mode == 0) s = -s; else s = (float)ms[rev_mode];
+        if (rev_mode == 2 || rev_mode == 3) p->buttons |= B_CROSS;
+        else p->buttons = (u16)((p->buttons & ~B_CROSS) | B_SQUARE);
+    }
     int lx = 0x80 + (int)(s * 127.f); p->lx = (u8)(lx < 0 ? 0 : lx > 255 ? 255 : lx);
     if (!rev_left && fabsf(ang) > 0.5f && speed > 15.f) p->buttons &= (u16)~B_CROSS;   /* ease off in sharp bends */
     if (g_frame - last_log >= 120) {
