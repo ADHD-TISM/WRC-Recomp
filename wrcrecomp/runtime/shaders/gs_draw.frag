@@ -33,6 +33,7 @@ layout(std430, set=1, binding=0) readonly buffer DB { DD dd[]; };
 #define u_lcm pc.i4.w
 #define u_mipl pc.i5.x
 #define u_sgn pc.i5.yz
+#define u_snap pc.i5.w
 #define u_region pc.i6
 #define u_abd pc.i7
 layout(location=0) noperspective in vec4 v_col; layout(location=1) noperspective in vec3 v_tex; layout(location=2) noperspective in float v_fog; layout(location=3) noperspective in float v_z; layout(location=4) flat in int v_draw;
@@ -47,6 +48,7 @@ layout(set=0, binding=0) uniform sampler2D u_texs[];
 #define u_mip4 u_texs[pc.t1.x]
 #define u_mip5 u_texs[pc.t1.y]
 #define u_mip6 u_texs[pc.t1.z]
+ivec2 g_sub = ivec2(0);
 int wrapc(int c, int m, int mn, int mx, int sz) {
   if (m == 0) return c & (sz - 1);
   if (m == 1) return clamp(c, 0, sz - 1);
@@ -59,7 +61,7 @@ vec4 fetchl(int l, ivec2 c) {
   c.x = wrapc(c.x, u_wrap.x, rg.x, rg.y, sz.x);
   c.y = wrapc(c.y, u_wrap.y, rg.z, rg.w, sz.y);
   vec4 t;
-  if (l == 0) t = texelFetch(u_tex, ivec2(vec2(c) * u_tmap.xy + u_tmap.zw), 0);
+  if (l == 0) t = texelFetch(u_tex, clamp(ivec2(vec2(c) * u_tmap.xy + u_tmap.zw) + g_sub, ivec2(0), textureSize(u_tex, 0) - 1), 0);
   else if (l == 1) t = texelFetch(u_mip1, c, 0); else if (l == 2) t = texelFetch(u_mip2, c, 0);
   else if (l == 3) t = texelFetch(u_mip3, c, 0); else if (l == 4) t = texelFetch(u_mip4, c, 0);
   else if (l == 5) t = texelFetch(u_mip5, c, 0); else t = texelFetch(u_mip6, c, 0);
@@ -85,6 +87,11 @@ void main() {
   vec4 col = floor(v_col);
   if (u_tme == 1) {
     vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;
+    if (u_snap > 1) {
+      ivec2 k = ivec2(gl_FragCoord.xy) % u_snap; vec2 d = dFdx(uv) * float(k.x) + dFdy(uv) * float(k.y);
+      uv -= d;
+      if (u_tmap.x > 1.0) g_sub = ivec2(floor(d * u_tmap.xy + 0.001));
+    }
     vec4 t;
     float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;
     if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);

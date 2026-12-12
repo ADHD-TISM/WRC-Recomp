@@ -966,7 +966,7 @@ static void pack(const dev_uniforms *u, int afail_pass, vpush *p) {
     p->i2[0] = u->aref; p->i2[1] = afail_pass; p->i2[2] = u->fge; p->i2[3] = u->fba;
     p->i3[0] = u->abe; p->i3[1] = u->csel; p->i3[2] = u->pabe; p->i3[3] = u->mxl;
     p->i4[0] = u->wrap[0]; p->i4[1] = u->wrap[1]; p->i4[2] = u->mmin; p->i4[3] = u->lcm;
-    p->i5[0] = u->mipl; p->i5[1] = u->sgn[0]; p->i5[2] = u->sgn[1];
+    p->i5[0] = u->mipl; p->i5[1] = u->sgn[0]; p->i5[2] = u->sgn[1]; p->i5[3] = u->snap;
     memcpy(p->i6, u->region, 16); memcpy(p->i7, u->abd, 16);
 }
 static void vkd_draw_batch_(const dev_batch *b, const gs_vertex *v, u32 n);
@@ -1198,13 +1198,14 @@ static dtex fsr_upscale(dtex src, const float *uv, int w, int h) {
         img_ = vkd_tex_new(w, h, DF_RGBA8); iw = w; ih = h;
     }
     if (!img_ || !IM(img_) || !IM(src)) return 0;
-    VkDescriptorSet set = quad_set(src);
-    VkFramebuffer fb = set ? framebuffer(img_, 0) : VK_NULL_HANDLE;
+    VkFramebuffer fb = framebuffer(img_, 0);
     if (!fb) return 0;
     barrier_to(src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     barrier_to(img_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     end_pass();
     VkCommandBuffer c = cmd();
+    VkDescriptorSet set = quad_set(src);   /* after cmd(): retiring the slot there resets the pool */
+    if (!set) return 0;
     VkRenderPassBeginInfo rb = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = render_pass(DF_RGBA8, 0), .framebuffer = fb,
         .renderArea = { { 0, 0 }, { (uint32_t)w, (uint32_t)h } } };
     vkCmdBeginRenderPass(c, &rb, VK_SUBPASS_CONTENTS_INLINE);

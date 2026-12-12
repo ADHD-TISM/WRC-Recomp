@@ -12,6 +12,6 @@ void main() {
   vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;
   if (n == ivec2(1)) base = v_uv;
   vec3 acc = vec3(0.0);
-  for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += texture(u_tex, base + st * vec2(x, y)).rgb;
+  for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += textureLod(u_tex, base + st * vec2(x, y), 0.0).rgb;
   o = vec4(acc / float(n.x * n.y), 1.0);
 }

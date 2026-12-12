@@ -41,6 +41,7 @@ typedef struct {
     int atst, aref, fge; float fogcol[3];
     int abe, csel, pabe, fba, abd[4], sgn[2]; float fix;
     int mxl, mmin, lcm, mipl; float mipk;
+    int snap;                    /* 2D at 1x: the scale S, each S x S block takes its GS sample point's texel; 0 off */
 } dev_uniforms;
 typedef struct {
     dtex color, depth;           /* depth 0: no depth buffer */

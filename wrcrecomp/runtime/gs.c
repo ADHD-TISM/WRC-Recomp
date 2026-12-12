@@ -515,8 +515,9 @@ static void to_vertex(gs_vertex *o, const qvert *q, const qvert *col, u32 a, con
    *same: it is the state the previous draw passed, so gsgl_draw may skip its compare */
 static const gs_draw_state *get_state(int cls, u32 a, int *same) {
     static gs_draw_state cache[3]; static u32 gen[3], attr[3], id[3], next_id, last_id;
-    if (gen[cls] != st_gen || attr[cls] != a) {
-        build_state(&cache[cls], cls, a);
+    if (gen[cls] != st_gen || attr[cls] != a) {   /* cls 0: sprites, cached apart and drawn as class 2 */
+        build_state(&cache[cls], cls ? cls : 2, a);
+        cache[cls].sprite = !cls && gsgl_snaps_2d();   /* else one batch with triangles, as before */
         gen[cls] = st_gen; attr[cls] = a; id[cls] = ++next_id;
     } else if (fu_on) fu_count(&cache[cls]);
     *same = id[cls] == last_id;
@@ -549,7 +550,7 @@ static void draw_prim(int type) {
         gsgl_draw(st, v, 3, same);
         break; }
     case 6: {   /* sprite: corners from two vertices, colour/Z/fog from the second */
-        const gs_draw_state *st = get_state(2, a, &same);
+        const gs_draw_state *st = get_state(0, a, &same);
         gs_vertex p0, p1;
         to_vertex(&p0, &vq[0], &vq[1], a, st);
         to_vertex(&p1, &vq[1], &vq[1], a, st);

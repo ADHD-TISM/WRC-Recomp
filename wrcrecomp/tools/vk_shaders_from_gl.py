@@ -47,6 +47,7 @@ PUSH = '''layout(push_constant) uniform PC { vec4 f0, f1, f2, f3; ivec4 i0, i1, 
 #define u_lcm pc.i4.w
 #define u_mipl pc.i5.x
 #define u_sgn pc.i5.yz
+#define u_snap pc.i5.w
 #define u_region pc.i6
 #define u_abd pc.i7
 '''

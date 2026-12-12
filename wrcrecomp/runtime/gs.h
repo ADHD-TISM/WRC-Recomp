@@ -56,12 +56,14 @@ typedef struct {            /* everything a batch shares; memcmp'd to merge */
     u32 fge, fogcol;
     u32 scx0, scx1, scy0, scy1;
     u32 colclamp, dthe;
+    u32 sprite;             /* drawn as a GS sprite (the 2D layers are picked from these) */
 } gs_draw_state;
 
 /* gs_gl.c */
 int  gsgl_init(int show_window, int scale);
 void gsgl_draw(const gs_draw_state *st, const gs_vertex *v, u32 n, int same);   /* n vertices, prim from st; same: st is what the previous call passed */
 void gsgl_flush(void);
+int  gsgl_snaps_2d(void);   /* scale above 1 and 2D layers at 1x */
 /* local memory was written by the host (or a local->local copy): blocks [b0, b1] */
 void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h);
 /* something is about to read local memory blocks [b0, b1]: bring GPU drawing back */

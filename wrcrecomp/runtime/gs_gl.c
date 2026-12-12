@@ -99,6 +99,7 @@ typedef ptrdiff_t GLsizeiptr;
     X(void, glBindFramebuffer, (GLenum, GLuint)) \
     X(void, glFramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
     X(GLenum, glCheckFramebufferStatus, (GLenum)) \
+    X(void, glDeleteProgram, (GLuint)) \
     X(void, glBlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
     X(void, glBlendEquationSeparate, (GLenum, GLenum)) \
     X(void, glBlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
@@ -263,6 +264,7 @@ void gsgl_request_scale(int s) { want = s; }
 int gsgl_scale(void) { int s = want; return s == SCALE_MATCH ? S : s; }
 int gsgl_scale_match(void) { return want == SCALE_MATCH; }
 int gsgl_scale_max(void) { return smax; }
+int gsgl_snaps_2d(void) { return S > 1 && !g_cfg.scaled_2d; }
 int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; }
 
 /* the window's close, at a safe point (the EE between frames or in the menu loop):
@@ -343,7 +345,7 @@ void gsgl_watch_program(void) {
 static GLuint prog, cprog, vao, vbo;
 static struct {
     GLint rtsize, half, yoff, tex, tme, fst, tfx, tcc, linear, rt24, aem, tsize, tmap, wrap, region, ta0;
-    GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix;
+    GLint atst, aref, afail_pass, fge, fogcol, abe, csel, pabe, fba, abd, sgn, fix, snap;
     GLint mip[7], mxl, mmin, lcm, mipl, mipk;
 } U;
 static GLint cu_dst, cu_src, cu_tex, cu_alpha1;
@@ -373,6 +375,8 @@ static const char *fs_src =
     "uniform vec2 u_tsize; uniform vec4 u_tmap; uniform ivec2 u_wrap; uniform ivec4 u_region; uniform float u_ta0;\n"
     "uniform int u_atst, u_aref, u_afail_pass, u_fge; uniform vec3 u_fogcol;\n"
     "uniform int u_abe, u_csel, u_pabe, u_fba; uniform ivec4 u_abd; uniform ivec2 u_sgn; uniform float u_fix;\n"
+    "uniform int u_snap;\n"
+    "ivec2 g_sub = ivec2(0);\n"   /* a drawn picture: which sample of its S x S block this pixel takes */
     "int wrapc(int c, int m, int mn, int mx, int sz) {\n"
     "  if (m == 0) return c & (sz - 1);\n"
     "  if (m == 1) return clamp(c, 0, sz - 1);\n"
@@ -385,7 +389,7 @@ static const char *fs_src =
     "  c.x = wrapc(c.x, u_wrap.x, rg.x, rg.y, sz.x);\n"
     "  c.y = wrapc(c.y, u_wrap.y, rg.z, rg.w, sz.y);\n"
     "  vec4 t;\n"
-    "  if (l == 0) t = texelFetch(u_tex, ivec2(vec2(c) * u_tmap.xy + u_tmap.zw), 0);\n"
+    "  if (l == 0) t = texelFetch(u_tex, clamp(ivec2(vec2(c) * u_tmap.xy + u_tmap.zw) + g_sub, ivec2(0), textureSize(u_tex, 0) - 1), 0);\n"
     "  else if (l == 1) t = texelFetch(u_mip1, c, 0); else if (l == 2) t = texelFetch(u_mip2, c, 0);\n"
     "  else if (l == 3) t = texelFetch(u_mip3, c, 0); else if (l == 4) t = texelFetch(u_mip4, c, 0);\n"
     "  else if (l == 5) t = texelFetch(u_mip5, c, 0); else t = texelFetch(u_mip6, c, 0);\n"
@@ -411,6 +415,11 @@ static const char *fs_src =
     "  vec4 col = floor(v_col);\n"
     "  if (u_tme == 1) {\n"
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
+    "    if (u_snap > 1) {\n"   /* address the texture as at the block's GS sample point */
+    "      ivec2 k = ivec2(gl_FragCoord.xy) % u_snap; vec2 d = dFdx(uv) * float(k.x) + dFdy(uv) * float(k.y);\n"
+    "      uv -= d;\n"
+    "      if (u_tmap.x > 1.0) g_sub = ivec2(floor(d * u_tmap.xy + 0.001));\n"   /* and keep the drawn picture's detail */
+    "    }\n"
     "    vec4 t;\n"
     "    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
     "    if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
@@ -989,7 +998,7 @@ static const char *pfs_src =
     "  vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;\n"
     "  if (n == ivec2(1)) base = v_uv;\n"
     "  vec3 acc = vec3(0.0);\n"
-    "  for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += texture(u_tex, base + st * vec2(x, y)).rgb;\n"
+    "  for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += textureLod(u_tex, base + st * vec2(x, y), 0.0).rgb;\n"
     "  o = vec4(acc / float(n.x * n.y), 1.0);\n"
     "}\n";
 static const char *sfs_src =   /* Sharp bilinear, as shaders/sharp.frag */
@@ -1004,7 +1013,7 @@ static const char *sfs_src =   /* Sharp bilinear, as shaders/sharp.frag */
     "    vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;\n"
     "    if (n == ivec2(1)) base = v_uv;\n"
     "    vec3 acc = vec3(0.0);\n"
-    "    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += texture(u_tex, base + st * vec2(x, y)).rgb;\n"
+    "    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += textureLod(u_tex, base + st * vec2(x, y), 0.0).rgb;\n"
     "    o = vec4(acc / float(n.x * n.y), 1.0);\n"
     "    return;\n"
     "  }\n"
@@ -1233,6 +1242,7 @@ static void gl_dev_draw_batch(const dev_batch *b, const gs_vertex *v, u32 n) {
     U1i(U.fge, u->fge);
     U3f(U.fogcol, u->fogcol[0], u->fogcol[1], u->fogcol[2]);
     U1i(U.fba, u->fba);
+    U1i(U.snap, u->snap);
     if (b->blend) {
         U1i(U.abe, 1);
         U1i(U.csel, u->csel);
@@ -1302,6 +1312,44 @@ static void gsgl_flush_(void);
 void gsgl_flush(void) {
     u64 _c = __rdtsc(); gsgl_flush_(); g_tw[5] += __rdtsc() - _c;
 }
+/* the helpers of "2D layers at 1x" (gsgl_flush_) */
+static void box3(const gs_vertex *q, float *b) {   /* x0, y0, x1, y1 */
+    b[0] = fminf(q[0].x, fminf(q[1].x, q[2].x)); b[1] = fminf(q[0].y, fminf(q[1].y, q[2].y));
+    b[2] = fmaxf(q[0].x, fmaxf(q[1].x, q[2].x)); b[3] = fmaxf(q[0].y, fmaxf(q[1].y, q[2].y));
+}
+static int flat_rects(const gs_vertex *v, u32 n) {   /* all triangles: Q = 1, one edge level, one upright */
+    for (u32 i = 0; i + 3 <= n; i += 3) {
+        const gs_vertex *q = v + i;
+        if (q[0].q != 1.0f || q[1].q != 1.0f || q[2].q != 1.0f) return 0;
+        int level = q[0].y == q[1].y || q[1].y == q[2].y || q[0].y == q[2].y;
+        int upright = q[0].x == q[1].x || q[1].x == q[2].x || q[0].x == q[2].x;
+        if (!level || !upright) return 0;
+        float a[4], b[4];
+        box3(q, a);
+        if (a[0] == a[2] || a[1] == a[3]) continue;   /* no area */
+        int pair = 0;   /* its other half: the triangle before or after covers the same box */
+        if (i >= 3) { box3(q - 3, b); pair = !memcmp(a, b, sizeof a); }
+        if (!pair && i + 6 <= n) { box3(q + 3, b); pair = !memcmp(a, b, sizeof a); }
+        if (!pair) return 0;
+    }
+    return n % 3 == 0;
+}
+static void rects_to_pixels(gs_vertex *v, u32 n) {   /* corners to whole GS pixels (up), texture kept in place */
+    for (u32 i = 0; i + 3 <= n; i += 3) {
+        gs_vertex *q = v + i, o[3] = { q[0], q[1], q[2] };
+        float ex = o[1].x - o[0].x, ey = o[1].y - o[0].y, fx = o[2].x - o[0].x, fy = o[2].y - o[0].y;
+        float d = ex * fy - fx * ey;
+        if (d == 0.0f) continue;
+        float su = o[1].s - o[0].s, sv = o[2].s - o[0].s, tu = o[1].t - o[0].t, tv = o[2].t - o[0].t;
+        float sx = (su * fy - sv * ey) / d, sy = (sv * ex - su * fx) / d;
+        float tx = (tu * fy - tv * ey) / d, ty = (tv * ex - tu * fx) / d;
+        for (int k = 0; k < 3; k++) {
+            float x = ceilf(o[k].x), y = ceilf(o[k].y), dx = x - o[k].x, dy = y - o[k].y;
+            q[k].x = x; q[k].y = y;
+            q[k].s = o[k].s + sx * dx + sy * dy; q[k].t = o[k].t + tx * dx + ty * dy;
+        }
+    }
+}
 static void gsgl_flush_(void) {
     if (!have) return;
     have = 0;
@@ -1355,6 +1403,20 @@ static void gsgl_flush_(void) {
     u32 rows = (u32)ymax + 1;
     if (rows > st.scy1 + 1) rows = st.scy1 + 1;
     if (rows > TH) rows = TH;
+
+    /* 2D layers at 1x (menus, HUD, text, movies). WRC draws these as screen rectangles (sprites or
+       triangle pairs) with Q = 1; 3D has a perspective Q. A depth-tested sprite is a particle in the
+       world, and a texture that is a drawn picture is a full-screen effect: both keep the 3D resolution.
+       Edges go to the pixels the console covers and each S x S block takes one texel, so a picture
+       looks as at 1x: no seams between tiles or glyphs. */
+    int snap = 0;
+    if (S > 1 && !g_cfg.scaled_2d && st.tme && st.prim == 2 && !(st.sprite && st.ztst != 1)) {
+        u32 ty;
+        if (flat_rects(vb, n) && !(is_color_psm(st.tpsm) && find_target(st.tbp, st.tbw, st.tpsm, &ty))) {
+            snap = S;
+            rects_to_pixels(vb, n);
+        }
+    }
 
     u32 yoff = 0;
     target *t = find_target(st.fbp, st.fbw, st.fpsm, &yoff);
@@ -1471,6 +1533,9 @@ static void gsgl_flush_(void) {
     u->fge = st.fge;
     u->fogcol[0] = (float)(st.fogcol & 0xff); u->fogcol[1] = (float)((st.fogcol >> 8) & 0xff); u->fogcol[2] = (float)((st.fogcol >> 16) & 0xff);
     u->fba = st.fba;
+    /* a texture that is a drawn picture holds S x S samples a pixel: the copies that make the screen
+       (and every effect) must carry them over, or the picture drops to 1x there */
+    u->snap = snap ? snap : (S > 1 && st.tme && u->tmap[0] > 1.0f ? S : 0);
     if (st.abe) {
         int as = st.alpha_a == 0, bs = st.alpha_b == 0, ds = st.alpha_d == 0;
         int ad = st.alpha_a == 1, bd = st.alpha_b == 1, dd = st.alpha_d == 1;
@@ -2018,7 +2083,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             GLint tw = 0, th = 0;
             glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &tw);
             glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
-            static GLuint ft, ffbo; static int fw, fh;
+            static GLuint ft, ffbo; static int fw, fh, fbad;
             if (eprog && vw > 0 && vh > 0 && fsr_applies((u1 - u0) * tw, (v1 - v0) * th, vw, vh)) {
                 if (!ft || fw != vw || fh != vh) {
                     if (ft) cglDeleteTextures(1, &ft);
@@ -2026,7 +2091,9 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
                     if (!ffbo) glGenFramebuffers(1, &ffbo);
                     glBindFramebuffer(GL_FRAMEBUFFER, ffbo);
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ft, 0);
+                    fbad = glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE;
                 }
+                if (fbad) { glBindFramebuffer(GL_FRAMEBUFFER, vkmode ? vk_fbo : 0); cglBindTexture(GL_TEXTURE_2D, src); filter = FILTER_SMOOTH; goto no_fsr; }
                 glBindFramebuffer(GL_FRAMEBUFFER, ffbo);
                 glViewport(0, 0, vw, vh);
                 cglUseProgram(eprog);
@@ -2040,6 +2107,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
                 cglBindTexture(GL_TEXTURE_2D, ft);
                 fsr = 1;
             } else filter = FILTER_SMOOTH;
+          no_fsr:;
         }
         GLuint fprog = bil ? 0 : filter == FILTER_SMOOTH ? pprog : filter == FILTER_SHARP ? sprog : 0;   /* else one tap */
         if (fsr) {                                /* sharpen the upscaled image into the window */
@@ -2237,7 +2305,7 @@ int gsgl_init(int show_window, int scale) {
 #define UL(f) U.f = glGetUniformLocation(prog, "u_" #f)
     UL(rtsize); UL(half); UL(yoff); UL(tex); UL(tme); UL(fst); UL(tfx); UL(tcc); UL(linear); UL(rt24); UL(aem);
     UL(tsize); UL(tmap); UL(wrap); UL(region); UL(ta0); UL(atst); UL(aref); UL(afail_pass); UL(fge); UL(fogcol);
-    UL(abe); UL(csel); UL(pabe); UL(fba); UL(abd); UL(sgn); UL(fix);
+    UL(abe); UL(csel); UL(pabe); UL(fba); UL(abd); UL(sgn); UL(fix); UL(snap);
     UL(mxl); UL(mmin); UL(lcm); UL(mipl); UL(mipk);
 #undef UL
     for (int k = 1; k <= 6; k++) { char nm[16]; snprintf(nm, sizeof nm, "u_mip%d", k); U.mip[k] = glGetUniformLocation(prog, nm); }
@@ -2260,7 +2328,7 @@ int gsgl_init(int show_window, int scale) {
         cglUseProgram(eprog); glUniform1i(glGetUniformLocation(eprog, "u_tex"), 0);
         ru_dst = glGetUniformLocation(rprog, "u_dst"); ru_src = glGetUniformLocation(rprog, "u_src");
         cglUseProgram(rprog); glUniform1i(glGetUniformLocation(rprog, "u_tex"), 0);
-    } else { eprog = 0; LOG("gs: FSR 1 shaders failed; its filter draws as Smooth\n"); }
+    } else { if (eprog) glDeleteProgram(eprog); eprog = 0; LOG("gs: FSR 1 shaders failed; its filter draws as Smooth\n"); }
     if ((wprog = link(cvs_src, wfs_src))) {
         wu_dst = glGetUniformLocation(wprog, "u_dst"); wu_src = glGetUniformLocation(wprog, "u_src");
         wu_tex = glGetUniformLocation(wprog, "u_tex");

@@ -332,6 +332,29 @@
       }
     },
     {
+      "id": "layers_2d",
+      "label": "Menus and HUD",
+      "group": "Picture",
+      "help": "Original keeps menus, the race display and movies at the PS2 resolution, without seams.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "layers_2d": "native"
+          }
+        },
+        {
+          "label": "At 3D resolution",
+          "set": {
+            "layers_2d": "scaled"
+          }
+        }
+      ],
+      "defaults": {
+        "layers_2d": "native"
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Picture",

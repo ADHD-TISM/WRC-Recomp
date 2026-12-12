@@ -3,15 +3,15 @@
 #define GS_VK_SPV_H
 #include <stdint.h>
 
-extern const uint32_t spv_area_frag[790];
+extern const uint32_t spv_area_frag[792];
 extern const uint32_t spv_fsr_easu_frag[9939];
 extern const uint32_t spv_fsr_rcas_frag[4416];
-extern const uint32_t spv_gs_draw_frag[5793];
+extern const uint32_t spv_gs_draw_frag[6152];
 extern const uint32_t spv_gs_draw_vert[779];
 extern const uint32_t spv_gs_resolve_frag[550];
 extern const uint32_t spv_menu_frag[138];
 extern const uint32_t spv_quad_vert[404];
 extern const uint32_t spv_selftest_frag[122];
 extern const uint32_t spv_selftest_vert[284];
-extern const uint32_t spv_sharp_frag[1129];
+extern const uint32_t spv_sharp_frag[1131];
 #endif

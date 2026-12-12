@@ -33,6 +33,7 @@ layout(std430, set=1, binding=0) readonly buffer DB { DD dd[]; };
 #define u_lcm pc.i4.w
 #define u_mipl pc.i5.x
 #define u_sgn pc.i5.yz
+#define u_snap pc.i5.w
 #define u_region pc.i6
 #define u_abd pc.i7
 #define pc dd[gl_InstanceIndex]
