@@ -39,14 +39,16 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
 - Single rally: Monte Carlo, Sweden, Portugal and Spain (the rallies a save
   has opened) load and drive; all 5 Monte Carlo stages in a row, with results,
   replays and the stage map between them.
-- World Rally Championship: it starts, and its first 4 stages drive.
+- World Rally Championship: 60 stages in a row, driven by the autopilot.
 - Time trial: stages finish, with results, record name entry and saved
   records.
-- Memory card saves (files next to the game).
+- Memory card saves (files next to the game), written safely, with the last 3
+  copies of the card kept.
 - Keyboard and Xbox-style gamepads, with vibration and button remapping;
-  a second player on another pad or the keyboard.
+  a second player on another pad or the keyboard, in split screen.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
-  8x or matched to the screen, the game's own widescreen mode, windowed or full screen, V-Sync.
+  8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1
+  among them), the game's own widescreen mode, windowed or full screen, V-Sync.
 - An in-game settings menu (Esc).
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,
   Big Picture mode (the game starts full screen there), and a disc check
@@ -54,13 +56,11 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
 - Game folders and disc image names with any letters (Windows 10 version
   1903 or later).
 
-Not checked yet: a whole championship over several countries, the 10 rallies
-a fresh save keeps locked, two-player split screen, and long play on other
-PCs and GPUs.
+Not checked yet: a whole championship played by hand, the 10 rallies a fresh
+save keeps locked, and long play on other PCs and GPUs.
 
 Known: the intro movie's sound can glitch briefly; moving or resizing the
-window in the first seconds can cause short sound gaps; `.chd` images are not
-read yet (use the `.iso`).
+window in the first seconds can cause short sound gaps.
 
 ## Requirements
 
