@@ -102,11 +102,30 @@ static char *trim(char *s) {
 
 static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on") || !_stricmp(v, "true") || !_stricmp(v, "yes"); }
 
+/* The settings file's version line. A file without one is version 0; its keys and values mean the same in 1,
+   so there is nothing to convert: the first save keeps a copy (wrc.ini.v0.bak) and adds the line. A change
+   of meaning adds a step in set() that reads file_version, and raises CFG_VERSION. */
+#define CFG_VERSION 1
+static int file_version;
+
+/* a number in v, brought into lo..hi; 0 (and *out untouched) if v is no number */
+static int number(const char *v, int lo, int hi, int *out) {
+    char *end; long n = strtol(v, &end, 10);
+    if (end == v) return 0;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') end++;
+    if (*end && *end != ';' && *end != '#') return 0;   /* a comment after the value is allowed */
+    *out = n < lo ? lo : n > hi ? hi : (int)n;
+    return 1;
+}
+
 static void set(const char *k, char *v, int line) {
-    if (!_stricmp(k, "scale")) { int n = atoi(v); if (!_stricmp(v, "auto")) g_cfg.scale = SCALE_MATCH; else if (n >= 1 && n <= SCALE_MAX) g_cfg.scale = n; }
+    if (!_stricmp(k, "version")) return;   /* config_load */
+    if (!_stricmp(k, "scale")) { if (!_stricmp(v, "auto")) g_cfg.scale = SCALE_MATCH; else number(v, 1, SCALE_MAX, &g_cfg.scale); }
     else if (!_stricmp(k, "window_size")) {
         int w, h;
-        if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) { g_cfg.window_w = w; g_cfg.window_h = h; }
+        if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2) {
+            g_cfg.window_w = w < 320 ? 320 : w > 16384 ? 16384 : w; g_cfg.window_h = h < 240 ? 240 : h > 16384 ? 16384 : h;
+        }
     }
     else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = as_bool(v);
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
@@ -116,8 +135,8 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "frame_limit")) g_cfg.frame_limit = as_bool(v);
     else if (!_stricmp(k, "vsync")) g_cfg.vsync = as_bool(v);
     else if (!_stricmp(k, "renderer")) g_cfg.vulkan = !_stricmp(v, "vulkan");
-    else if (!_stricmp(k, "volume")) { char e[32]; int n = atoi(v); if (n < 0) n = 0; if (n > 100) n = 100;   /* spu2.c reads SPU_VOLUME */
-                                       if (!getenv("SPU_VOLUME")) { snprintf(e, sizeof e, "SPU_VOLUME=%d", n); _putenv(e); } }
+    else if (!_stricmp(k, "volume")) { char e[32]; int n;   /* spu2.c reads SPU_VOLUME */
+                                       if (number(v, 0, 100, &n) && !getenv("SPU_VOLUME")) { snprintf(e, sizeof e, "SPU_VOLUME=%d", n); _putenv(e); } }
     else if (!_stricmp(k, "gs_thread")) g_gs_thread_cfg = as_bool(v);
     else if (!_stricmp(k, "gamepad")) g_cfg.gamepad = as_bool(v);
     else if (!_stricmp(k, "widescreen")) g_cfg.widescreen = as_bool(v);
@@ -157,6 +176,7 @@ static void set(const char *k, char *v, int line) {
             g_cfg.keys[b][0] = vk[0]; g_cfg.keys[b][1] = vk[1];
             return;
         }
+        LOG("wrc.ini line %d: unknown setting %s\n", line, k);
     }
 }
 
@@ -188,10 +208,13 @@ void config_load(const char *path) {
         char *eq = strchr(s, '=');
         if (!eq) continue;
         *eq = 0;
-        set(trim(s), trim(eq + 1), line);
+        char *k = trim(s), *v = trim(eq + 1);
+        if (!_stricmp(k, "version")) number(v, 0, 1000000, &file_version);
+        set(k, v, line);
     }
     fclose(f);
     LOG("config: read %s\n", path);
+    if (file_version > CFG_VERSION) LOG("config: %s is from a newer version (%d); settings this one knows are used\n", path, file_version);
     config_env();
 }
 
@@ -220,6 +243,26 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     text[size] = 0;
     if (memchr(text, 0, (size_t)size)) {    /* UTF-16 or binary: the line walk below would cut it short */
         free(text); LOG("config: %s is not plain text, menu changes are not saved\n", loaded_path); return 0;
+    }
+    /* an older file: keep a copy before the first write of the new version. The version is read from the file
+       as it is now (a launcher may have changed it since the start). */
+    int on_disk = 0;
+    for (const char *line = text; line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+        const char *p = line; while (*p == ' ' || *p == '\t') p++;
+        if (_strnicmp(p, "version", 7)) continue;
+        p += 7; while (*p == ' ' || *p == '\t') p++;
+        if (*p == '=') on_disk = atoi(p + 1);
+    }
+    const char *k2[64], *v2[64]; char ver[16]; int migrate = 0;
+    if (!creating && on_disk < CFG_VERSION) {   /* a copy left by a failed save is replaced by the current file */
+        char bak[MAX_PATH + 16]; snprintf(bak, sizeof bak, "%s.v%d.bak", loaded_path, on_disk);
+        migrate = CopyFileA(loaded_path, bak, FALSE);
+        if (!migrate) LOG("config: cannot make %s, the file keeps its old version\n", bak);
+    }
+    if ((creating || migrate) && nkeys < 64) {
+        for (int i = 0; i < nkeys; i++) { k2[i] = keys[i]; v2[i] = vals[i]; }
+        snprintf(ver, sizeof ver, "%d", CFG_VERSION);
+        k2[nkeys] = "version"; v2[nkeys] = ver; nkeys++; keys = k2; vals = v2;
     }
     char tmp[MAX_PATH + 8]; snprintf(tmp, sizeof tmp, "%s.new", loaded_path);
     FILE *o = fopen(tmp, "wb");
