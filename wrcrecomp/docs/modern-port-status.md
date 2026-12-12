@@ -19,16 +19,16 @@ have not been run.
 | 1 | Settings menu | Partial | Overlay menu (`menu.c`): widescreen, picture shape, filter, fullscreen, vsync, 3D resolution, volume, gamepad, vibration, player 2, a remap page, Exit; works on OpenGL and Vulkan | Apply / Revert on every page; mouse use; Saves and Performance pages |
 | 2 | Graphics API | Partial | Vulkan (the default in the released builds) and OpenGL; pipeline cache on disk with warm-up | NVIDIA and Intel checks; alt-tab / hot-plug counts |
 | 3 | Display and window | Partial | Windowed, borderless fullscreen, vsync, `frame_limit`, full screen from Big Picture | Exclusive fullscreen; monitor picker by name; VRR and HDR not checked |
-| 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1; menus and HUD at PS2 resolution or at the 3D resolution (`layers_2d`); no seams seen at 2x, 4x, 8x in menu and race pictures | 4x at 3440x1440 does not strictly hold 60 (2-14% of stage frames late) |
+| 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1; menus and HUD at PS2 resolution or at the 3D resolution (`layers_2d`); no seams seen at 2x, 4x, 8x in menu and race pictures | 4x full screen at 3440x1440 (2026-12-12, one run each): OpenGL no late pictures in the stage, Vulkan 25 late |
 | 5 | Widescreen | Partial | 16:9 through the game's own option (anamorphic) | 21:9 and 32:9; FOV slider |
 | 9 | Save files | Partial | Card folders on the host; staged writes, undo of deletes, the newest 3 card backups; one game per card | A folder under the user profile (saves are in `game\memcard`); import and export of card images; checked in the game's own save flow by hand |
 | 10 | Controllers | Partial | Keyboard, XInput pads, player 2, rumble, remapping (`padmap`), rescaled stick deadzone | SDL pads (PlayStation, Switch); deadzone setting; pause on unplug; glyphs |
 | 11 | Optimizations | Partial | Full 60 fps in real time on stages; VU1 code recompiled; EE, VU and graphics threads | Frame-time graph; 99th percentile record; 4x at 3440x1440 is near 60, not strictly |
 | 13 | Skip intro (the P0 item) | Partial | `skip_intro` on or off | `after_first` / `always` / `never`, with `after_first` the default |
 | 14 | Disc handling | Partial | `.iso` and `.bin` read by the launcher; `.chd` through RecompLauncher's plain copy (not released); serial check; Redump dump listed in the manifest | A hash check in our own launcher; its own `.chd` and `.bin`/`.cue` reading; a distinct message for a modified dump |
-| 15 | Logging and crashes | Partial | `wrc.log` and `wrc_prev.log`; minidump and crash dialog | 10 logs; log levels; "Open log folder" and "Copy log"; user names stripped |
+| 15 | Logging and crashes | Partial | 10 logs (`wrc.log`, `wrc_prev.log`, `wrc_2.log` to `wrc_9.log`); minidump and crash dialog | Log levels; "Open log folder" and "Copy log"; user names stripped |
 | 16 | Regression tests | Partial | `--turbo`, `PAD_SCRIPT`, autopilot, 17-shot reference route, `VU_CHECK` | A replay per level or mode; a frame-time gate |
-| 17 | Config versioning | None | The settings file is saved atomically | A version line, migration with a backup, clamping of every value |
+| 17 | Config versioning | Partial | Version line, a backup before adding it, numbers clamped, unknown keys logged, saved atomically | A save from the game's menu checked by hand; a config of each release loaded |
 | 18 | Licences | Partial | `THIRD_PARTY_NOTICES.txt` in the release zip | A project `LICENSE` file; an About page |
 
 ## P1 and P2
@@ -54,10 +54,9 @@ have not been run.
 
 In this order.
 
-1. Resolution scaling (4): hold 60 at 4x. Motion vectors: see `motion-vectors.md`.
-2. Config versioning (17).
-3. `skip_intro = after_first` (13).
-4. Licence file and About page (18).
-5. SDL pads and deadzone setting (10).
-6. Widescreen 21:9 and 32:9 (5, large).
-7. Logging (15): 10 logs, "Open log folder".
+1. Resolution scaling (4): repeat the 4x timing with Vulkan. Motion vectors: see `motion-vectors.md`.
+2. `skip_intro = after_first` (13).
+3. Licence file and About page (18).
+4. SDL pads and deadzone setting (10).
+5. Widescreen 21:9 and 32:9 (5, large).
+6. Logging (15): "Open log folder".
