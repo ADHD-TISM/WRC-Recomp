@@ -340,6 +340,27 @@ void check_frame_limit(void) {
     }
 }
 
+/* The last run's wrc.log becomes wrc_prev.log, older ones move down to wrc_9.log. It moves aside first
+   (wrc_rot.log): if another copy holds it open, that fails and the older logs stay where they are. A move that
+   fails (a viewer holds a file) stops the shift, so no newer log goes over an older one; wrc_rot.log waits
+   for the next run. */
+static int log_move(const char *from, const char *to) {
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) || GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+static void shift_logs(void) {   /* wrc_rot.log, if there is one, into the row */
+    if (GetFileAttributesA("wrc_rot.log") == INVALID_FILE_ATTRIBUTES) return;
+    for (int n = 8; n >= 2; n--) {
+        char from[16], to[16]; snprintf(from, sizeof from, "wrc_%d.log", n); snprintf(to, sizeof to, "wrc_%d.log", n + 1);
+        if (!log_move(from, to)) return;
+    }
+    if (log_move("wrc_prev.log", "wrc_2.log")) log_move("wrc_rot.log", "wrc_prev.log");
+}
+static void rotate_logs(void) {
+    shift_logs();   /* one left by a run that stopped here */
+    if (MoveFileExA("wrc.log", "wrc_rot.log", 0)) shift_logs();   /* never over a waiting one */
+    else if (GetFileAttributesA("wrc_rot.log") != INVALID_FILE_ATTRIBUTES) log_move("wrc.log", "wrc_prev.log");
+}
+
 int main(int argc, char **argv) {
     const char *disc = ".";
     int gs_scale = 2, scale_given = 0;
@@ -381,10 +402,11 @@ int main(int argc, char **argv) {
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
     /* A normal launch (stderr is the console, e.g. the Play WRC shortcut with its
        window minimized) keeps the log in the disc folder: wrc.log for this run,
-       wrc_prev.log for the one before. Test runs redirect stderr and are left alone. */
+       wrc_prev.log for the one before, then wrc_2.log to wrc_9.log (10 runs).
+       Test runs redirect stderr and are left alone. */
     int log_is_file = 0;
     if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) == FILE_TYPE_CHAR) {
-        MoveFileExA("wrc.log", "wrc_prev.log", MOVEFILE_REPLACE_EXISTING);
+        rotate_logs();
         if (freopen("wrc.log", "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); log_is_file = 1; }
     }
     crash_install(log_is_file);   /* after the log moved to wrc.log */
