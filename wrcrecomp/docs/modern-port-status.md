@@ -19,7 +19,7 @@ have not been run.
 | 1 | Settings menu | Partial | Overlay menu (`menu.c`): widescreen, picture shape, filter, fullscreen, vsync, 3D resolution, volume, gamepad, vibration, player 2, a remap page, Exit; works on OpenGL and Vulkan | Apply / Revert on every page; mouse use; Saves and Performance pages |
 | 2 | Graphics API | Partial | Vulkan (the default in the released builds) and OpenGL; pipeline cache on disk with warm-up | NVIDIA and Intel checks; alt-tab / hot-plug counts |
 | 3 | Display and window | Partial | Windowed, borderless fullscreen, vsync, `frame_limit`, full screen from Big Picture | Exclusive fullscreen; monitor picker by name; VRR and HDR not checked |
-| 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1 | 2D scaled apart from 3D; seam and gap checks; 4x at 3440x1440 does not strictly hold 60 (2-14% of stage frames late) |
+| 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1; menus and HUD at PS2 resolution or at the 3D resolution (`layers_2d`); no seams seen at 2x, 4x, 8x in menu and race pictures | 4x at 3440x1440 does not strictly hold 60 (2-14% of stage frames late) |
 | 5 | Widescreen | Partial | 16:9 through the game's own option (anamorphic) | 21:9 and 32:9; FOV slider |
 | 9 | Save files | Partial | Card folders on the host; staged writes, undo of deletes, the newest 3 card backups; one game per card | A folder under the user profile (saves are in `game\memcard`); import and export of card images; checked in the game's own save flow by hand |
 | 10 | Controllers | Partial | Keyboard, XInput pads, player 2, rumble, remapping (`padmap`), rescaled stick deadzone | SDL pads (PlayStation, Switch); deadzone setting; pause on unplug; glyphs |
@@ -54,7 +54,7 @@ have not been run.
 
 In this order.
 
-1. Resolution scaling (4): 2D apart from 3D; seams; hold 60 at 4x.
+1. Resolution scaling (4): hold 60 at 4x. Motion vectors: see `motion-vectors.md`.
 2. Config versioning (17).
 3. `skip_intro = after_first` (13).
 4. Licence file and About page (18).
