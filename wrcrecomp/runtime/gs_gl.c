@@ -1324,14 +1324,37 @@ void gsgl_flush(void) {
  * videos) is not and would be stretched with the frame. So it is squeezed towards the middle by what the picture
  * is wider than 4:3, and keeps its shape there (hud_shape = keep, the default).
  *
+ * Only in frames with a 3D scene (below: menus and videos get a 4:3 picture instead).
+ *
  * 2D is: flat (Q = 1 everywhere), no depth test or one depth for the whole batch, into a buffer as wide as the screen (the game composes into
  * one it does not show and copies it over). Left as they are: full-width
  * pieces (backgrounds, fades), untextured full-height strips (screen clears), copies of render targets and
  * additive pieces while a sun flare is drawn (it sits on a 3D point). */
 static u32 shown_w = 512, shown_h = 224;   /* gsgl_present_rect */
+/* Which shape is on screen? A 3D scene is shown wide, with the HUD squeezed. A menu with its video (the menus'
+ * car is one) or a film is shown at 4:3 with bars, as its pictures are made, so nothing of it is stretched.
+ * Frames with neither (results over a frozen scene, the replay's menu, loading screens) keep the last shape:
+ * either one shows their 2D drawing true. */
+static int drew_3d, video_blocks;          /* this frame: perspective drawing; 16 x 16 blocks a video wrote */
+static int presents_without_3d = 99;
+static int video_shape = 1;                /* the start: logos and films */
+static int scene_3d(void) { return drew_3d || !video_shape; }
+static void shape_present(void) {
+    if (drew_3d) { presents_without_3d = 0; video_shape = 0; }
+    else {
+        if (presents_without_3d < 99) presents_without_3d++;
+        if (video_blocks >= 100 && presents_without_3d >= 3) video_shape = 1;   /* a scene may be shown twice */
+    }
+    drew_3d = 0; video_blocks = 0;
+}
+/* the picture's shape for the window: WS_* */
+static int present_ws(void) {
+    int ws_active(void);
+    return !g_cfg.hud_stretch && !g_cfg.stretch && !scene_3d() ? WS_OFF : ws_active();
+}
 static float hud_factor(void) {
     int ws_active(void); void ws_aspect(int, int *, int *);
-    if (g_cfg.hud_stretch || g_cfg.stretch) return 1.0f;
+    if (g_cfg.hud_stretch || g_cfg.stretch || !scene_3d()) return 1.0f;
     int an, ad; ws_aspect(ws_active(), &an, &ad);
     return (4.0f * ad) / (3.0f * an);
 }
@@ -1430,6 +1453,8 @@ static void gsgl_flush_(void) {
         static int once; if (!once++) LOG("gs: draw to frame psm %x not supported\n", st.fpsm);
         return;
     }
+    if (!drew_3d && st.tme && (st.prim == 2 || st.prim == 0 || st.prim == 1))
+        for (u32 i = 0; i < n; i++) if (vb[i].q != 1.0f) { drew_3d = 1; break; }
     {   /* HUD and menus keep their shape at wide screens (squeeze_hud). First: the culling, the rows and the 1x
            snap below must see where the pieces end up (Codex) */
         float k = hud_factor(); u32 ty;
@@ -1843,6 +1868,7 @@ static void gsgl_sync_z_(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, u32 w, u32 h)
 }
 
 void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
+    if (w == 16 && h == 16) video_blocks++;
     gsgl_flush();
     if (is_z_psm(psm))
         for (int i = 0; i < 16; i++) if (zt[i].used && zt[i].zbp == bp && zt[i].w == bw * 64 && x < 2048)
@@ -1947,6 +1973,7 @@ void gsgl_present_rect(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h
     if (g_frame == ft_from) { memset(g_tw, 0, sizeof g_tw); ft_tex = ft_state = ft_draw = ft_present = n_selfcopy = 0; ft_from_cyc = __rdtsc(); }
     u64 c = __rdtsc(); present_rect_(fbp, fbw, psm, dbx, dby, w, h); ft_present += __rdtsc() - c;
     texpack_frame();
+    shape_present();
 }
 /* a new internal resolution (in-game menu): every target gives its drawing back
  * to GS memory and goes, depth buffers too; they come back at the new scale
@@ -2082,8 +2109,8 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     RECT cr; GetClientRect(wnd, &cr);
     int cw = cr.right, ch = cr.bottom;
     if (g_vkdev) {
-        int ws_active(void); void ws_aspect(int, int *, int *);
-        int an, ad; ws_aspect(ws_active(), &an, &ad);
+        void ws_aspect(int, int *, int *);
+        int an, ad; ws_aspect(present_ws(), &an, &ad);
         int vw = cw, vh = cw * ad / an;
         if (vh > ch) { vh = ch; vw = ch * an / ad; }
         if (g_cfg.stretch) { vw = cw; vh = ch; }
@@ -2136,8 +2163,8 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     cglColorMask(1, 1, 1, 1);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
     if (src) {
-        int ws_active(void); void ws_aspect(int, int *, int *);
-        int an, ad; ws_aspect(ws_active(), &an, &ad);   /* the shape the cameras were made for; once: the EE thread may change it */
+        void ws_aspect(int, int *, int *);
+        int an, ad; ws_aspect(present_ws(), &an, &ad);   /* once: the EE thread may change it */
         int vw = cw, vh = cw * ad / an;
         if (vh > ch) { vh = ch; vw = ch * an / ad; }
         if (g_cfg.stretch) { vw = cw; vh = ch; }
