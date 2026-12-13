@@ -381,23 +381,29 @@
       "id": "intro",
       "label": "Intro movie",
       "group": "Game",
-      "help": "Skips the intro movie. The publisher and developer logos still show.",
+      "help": "When the intro movie is skipped. The publisher and developer logos still show.",
       "choices": [
         {
-          "label": "Play it",
+          "label": "Skip after the first launch",
           "set": {
-            "skip_intro": "0"
+            "skip_intro": "after_first"
           }
         },
         {
-          "label": "Skip it",
+          "label": "Always skip",
           "set": {
-            "skip_intro": "1"
+            "skip_intro": "always"
+          }
+        },
+        {
+          "label": "Never skip",
+          "set": {
+            "skip_intro": "never"
           }
         }
       ],
       "defaults": {
-        "skip_intro": "0"
+        "skip_intro": "after_first"
       }
     },
     {

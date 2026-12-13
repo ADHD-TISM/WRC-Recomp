@@ -27,7 +27,6 @@ int gsgl_scale_max(void);
 void gs_present_again(void);
 int pad_menu_buttons(void); int pad_menu_buttons2(int b2[2]); int pad_owned_active(void);
 void pad_rumble_stop(void);
-int config_save(const char *const *keys, const char *const *vals, int n);
 int ws_active(void);
 extern int g_pace_restart;
 extern int g_spu_volume;
@@ -76,7 +75,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
     case IT_PAD: snprintf(out, n, "%s", g_cfg.gamepad ? "On" : "Off"); break;
     case IT_RUMBLE: snprintf(out, n, "%s", g_cfg.rumble ? "On" : "Off"); break;
-    case IT_SKIP: snprintf(out, n, "%s", g_cfg.skip_intro ? "On" : "Off"); break;
+    case IT_SKIP: snprintf(out, n, "%s", ((const char *[]){ "After first launch", "Always", "Never" })[g_cfg.skip_intro]); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "Off" : g_cfg.pad2 == 2 ? "First gamepad" : "Second gamepad"); break;
     case IT_EXIT: snprintf(out, n, "%s", exit_armed == 2 ? "Settings NOT saved: press again to exit" : exit_armed ? "Press again to exit" : ""); break;
     }
@@ -92,8 +91,9 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "scaled" : "native"); break;
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "off" : g_cfg.pad2 == 2 ? "gamepad1" : "gamepad2"); break;
+    case IT_SKIP: snprintf(out, n, "%s", config_skip_name(g_cfg.skip_intro)); break;
     default: snprintf(out, n, "%d", i == IT_WIDE ? g_cfg.widescreen : i == IT_VSYNC ? g_cfg.vsync :
-                      i == IT_PAD ? g_cfg.gamepad : i == IT_SKIP ? g_cfg.skip_intro : g_cfg.rumble); break;
+                      i == IT_PAD ? g_cfg.gamepad : g_cfg.rumble); break;
     }
 }
 
@@ -115,7 +115,7 @@ static void change(int i, int dir) {
                       if (v == g_spu_volume) return; g_spu_volume = v; break; }
     case IT_PAD: g_cfg.gamepad = !g_cfg.gamepad; break;
     case IT_RUMBLE: g_cfg.rumble = !g_cfg.rumble; break;
-    case IT_SKIP: g_cfg.skip_intro = !g_cfg.skip_intro; break;
+    case IT_SKIP: g_cfg.skip_intro = (g_cfg.skip_intro + (dir > 0 ? 1 : SKIP_COUNT - 1)) % SKIP_COUNT; break;
     case IT_PAD2: g_cfg.pad2 = (g_cfg.pad2 + (dir > 0 ? 1 : 2)) % 3; break;
     default: return;
     }

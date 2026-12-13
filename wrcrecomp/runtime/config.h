@@ -26,11 +26,15 @@ void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's b
 /* the present filters, in the menu's order */
 enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_FSR, FILTER_COUNT };
 
+/* skip_intro, in the menu's order */
+enum { SKIP_AFTER_FIRST, SKIP_ALWAYS, SKIP_NEVER, SKIP_COUNT };
+
 typedef struct {
     int scale;             /* internal resolution 1..8, SCALE_MATCH = what the window needs (0 = leave the command line's) */
     int window_w, window_h; /* client size; 0 = default */
     int fullscreen;         /* borderless on the chosen monitor */
-    int skip_intro;         /* 1 = press X for the player during the intro movie */
+    int skip_intro;         /* SKIP_*: when X is pressed for the player during the intro movie */
+    int intro_seen;         /* the settings file says the intro movie has played once (pad.c writes it) */
     int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */
     int stretch;            /* 1 = fill the window instead of 4:3 */
     int filter;             /* FILTER_*: how the picture is scaled to the window */
@@ -47,3 +51,6 @@ typedef struct {
 
 extern bmx2_cfg g_cfg;
 void config_load(const char *path);
+/* write these keys into the settings file (config.c); 1 = written */
+int config_save(const char *const *keys, const char *const *vals, int nkeys);
+const char *config_skip_name(int mode);   /* the ini word for a SKIP_* */

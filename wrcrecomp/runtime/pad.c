@@ -223,19 +223,33 @@ static void gamepad_in(pad_in *p, const xi_state *x);
    more (3 tries). X is never pressed outside the movie, so the main menu
    behind it is not selected. Returns the buttons to add. */
 volatile u64 g_intro_read_frame, g_intro_reads;
+/* The movie has played once: intro_seen = 1 in wrc.ini, for skip_intro = after_first. A test run
+   (PAD_SCRIPT or WRC_SET) records nothing: it must not change the player's settings file. This run's
+   g_cfg.intro_seen stays as loaded, so the first launch plays every showing of the movie. */
+static void intro_record(void) {
+    static int recorded;
+    if (recorded || g_cfg.intro_seen || getenv("PAD_SCRIPT") || getenv("WRC_SET")) return;
+    recorded = 1;
+    const char *k = "intro_seen", *v = "1";
+    config_save(&k, &v, 1);
+}
 static int intro_press(void) {
-    static u64 seen, reads0, pressed; static int tries, done;
+    static u64 seen, reads0, pressed; static int tries, done, playing;
     if (pressed && g_frame - pressed < 6) return B_CROSS;   /* a press is held its 6 frames, the last one too (Codex) */
-    if (!g_cfg.skip_intro || done || tries >= 3) return 0;
     u64 last = g_intro_read_frame;
     if (!last || g_frame - last > 30) {   /* not playing */
-        if (pressed) { done = 1; LOG("pad: skip_intro done (the intro stopped)\n"); }   /* never again this run, e.g. an attract replay (Codex) */
+        if (pressed && !done) { done = 1; LOG("pad: skip_intro done (the intro stopped)\n"); }   /* never again this run, e.g. an attract replay (Codex) */
+        /* a movie this run skipped has not been seen (skip_intro = always, then after_first: Codex) */
+        if (playing) { playing = 0; if (!pressed) intro_record(); }
         seen = 0; return 0;
     }
     if (!seen) { seen = g_frame; reads0 = g_intro_reads; }
     /* playing = still being streamed: the game reads its first sectors once at
        boot (2 reads, frame ~148, during the logos), the movie itself every few frames */
     if (g_frame - seen < 20 || g_intro_reads - reads0 < 5) return 0;
+    playing = 1;
+    int skip = g_cfg.skip_intro == SKIP_ALWAYS || (g_cfg.skip_intro == SKIP_AFTER_FIRST && g_cfg.intro_seen);
+    if (!skip || done || tries >= 3) return 0;
     if (!pressed || g_frame - pressed > 90) {
         pressed = g_frame; tries++;
         if (g_log_pad || tries == 1) LOG("pad: skip_intro presses X at frame %llu\n", (unsigned long long)g_frame);

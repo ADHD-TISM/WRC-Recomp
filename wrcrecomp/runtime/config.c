@@ -105,8 +105,13 @@ static int as_bool(const char *v) { return !_stricmp(v, "1") || !_stricmp(v, "on
 /* The settings file's version line. A file without one is version 0; its keys and values mean the same in 1,
    so there is nothing to convert: the first save keeps a copy (wrc.ini.v0.bak) and adds the line. A change
    of meaning adds a step in set() that reads file_version, and raises CFG_VERSION. */
-#define CFG_VERSION 1
+#define CFG_VERSION 2
 static int file_version;
+/* Version 2: skip_intro is after_first / always / never. Before it, 0 was what every file was written with
+   (the default, not a choice), so an older file's 0 means after_first and its 1 means always. */
+static int skip_was_zero;
+static const char *const skip_name[SKIP_COUNT] = { "after_first", "always", "never" };
+const char *config_skip_name(int mode) { return skip_name[mode >= 0 && mode < SKIP_COUNT ? mode : 0]; }
 
 /* a number in v, brought into lo..hi; 0 (and *out untouched) if v is no number */
 static int number(const char *v, int lo, int hi, int *out) {
@@ -140,7 +145,12 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "gs_thread")) g_gs_thread_cfg = as_bool(v);
     else if (!_stricmp(k, "gamepad")) g_cfg.gamepad = as_bool(v);
     else if (!_stricmp(k, "widescreen")) g_cfg.widescreen = as_bool(v);
-    else if (!_stricmp(k, "skip_intro")) g_cfg.skip_intro = as_bool(v);
+    else if (!_stricmp(k, "skip_intro")) {   /* yes and no words stay valid: 1 = always, 0 = never (config_load: older files) */
+        int no = !_stricmp(v, "0") || !_stricmp(v, "off") || !_stricmp(v, "false") || !_stricmp(v, "no");
+        skip_was_zero = !_stricmp(v, "0");
+        g_cfg.skip_intro = no || !_stricmp(v, "never") ? SKIP_NEVER : !_stricmp(v, "always") || as_bool(v) ? SKIP_ALWAYS : SKIP_AFTER_FIRST;
+    }
+    else if (!_stricmp(k, "intro_seen")) g_cfg.intro_seen = as_bool(v);
     else if (!_stricmp(k, "rumble")) g_cfg.rumble = as_bool(v);
     else if (!_stricmp(k, "pad2")) g_cfg.pad2 = !_stricmp(v, "off") || !_stricmp(v, "0") ? 0 : !_stricmp(v, "gamepad1") ? 2 : 1;
     /* debug switches the runtime reads from the environment (once, lazily) */
@@ -213,6 +223,7 @@ void config_load(const char *path) {
         set(k, v, line);
     }
     fclose(f);
+    if (file_version < 2 && skip_was_zero) g_cfg.skip_intro = SKIP_AFTER_FIRST;
     LOG("config: read %s\n", path);
     if (file_version > CFG_VERSION) LOG("config: %s is from a newer version (%d); settings this one knows are used\n", path, file_version);
     config_env();
@@ -246,12 +257,19 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
     }
     /* an older file: keep a copy before the first write of the new version. The version is read from the file
        as it is now (a launcher may have changed it since the start). */
-    int on_disk = 0;
+    int on_disk = 0, old_skip = 0;   /* old_skip: the file says skip_intro = 0 (the last such line counts) */
     for (const char *line = text; line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
         const char *p = line; while (*p == ' ' || *p == '\t') p++;
-        if (_strnicmp(p, "version", 7)) continue;
-        p += 7; while (*p == ' ' || *p == '\t') p++;
-        if (*p == '=') on_disk = atoi(p + 1);
+        int ver_line = !_strnicmp(p, "version", 7);
+        if (!ver_line && _strnicmp(p, "skip_intro", 10)) continue;
+        p += ver_line ? 7 : 10; while (*p == ' ' || *p == '\t') p++;
+        if (*p != '=') continue;
+        p++; while (*p == ' ' || *p == '\t') p++;
+        if (ver_line) on_disk = atoi(p);
+        else {   /* the value is exactly 0: nothing but blanks after it */
+            const char *q = *p == '0' ? p + 1 : "x"; while (*q == ' ' || *q == '\t' || *q == '\r') q++;
+            old_skip = !*q || *q == '\n';
+        }
     }
     const char *k2[64], *v2[64]; char ver[16]; int migrate = 0;
     if (!creating && on_disk < CFG_VERSION) {   /* a copy left by a failed save is replaced by the current file */
@@ -259,8 +277,12 @@ int config_save(const char *const *keys, const char *const *vals, int nkeys) {
         migrate = CopyFileA(loaded_path, bak, FALSE);
         if (!migrate) LOG("config: cannot make %s, the file keeps its old version\n", bak);
     }
-    if ((creating || migrate) && nkeys < 64) {
-        for (int i = 0; i < nkeys; i++) { k2[i] = keys[i]; v2[i] = vals[i]; }
+    if ((creating || migrate) && nkeys < 62) {
+        int has_skip = 0;
+        for (int i = 0; i < nkeys; i++) { k2[i] = keys[i]; v2[i] = vals[i]; has_skip |= !_stricmp(keys[i], "skip_intro"); }
+        /* the version line changes what an old skip_intro = 0 says: write what it meant. Only that: a value the
+           launcher wrote since the start, or a WRC_SET override, is not this file's to replace (Codex) */
+        if (!has_skip && old_skip) { k2[nkeys] = "skip_intro"; v2[nkeys] = "after_first"; nkeys++; }
         snprintf(ver, sizeof ver, "%d", CFG_VERSION);
         k2[nkeys] = "version"; v2[nkeys] = ver; nkeys++; keys = k2; vals = v2;
     }

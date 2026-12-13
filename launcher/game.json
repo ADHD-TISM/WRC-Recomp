@@ -35,7 +35,7 @@
   ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear) or fsr (FSR 1)"],
   ["layers_2d", "native", "Menus, HUD and movies: native = at the PS2 resolution, scaled = at the 3D resolution"],
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
-  ["skip_intro", "0", "1 = skip the intro movie (the logos still show)"],
+  ["skip_intro", "after_first", "Intro movie: after_first = plays on the first launch, then skipped; always = skipped; never = plays (the logos always show)"],
   ["volume", "100", "Game sound volume in percent"],
   ["gamepad", "1", "1 = use the first Xbox-style (XInput) gamepad as well as the keyboard"],
   ["rumble", "1", "1 = the gamepad vibrates when the game asks for it"],
@@ -139,12 +139,13 @@
    },
    {
     "id": "intro", "label": "Intro movie", "group": "Game",
-    "help": "Skips the intro movie. The publisher and developer logos still show.",
+    "help": "When the intro movie is skipped. The publisher and developer logos still show.",
     "choices": [
-     { "label": "Play it", "set": { "skip_intro": "0" } },
-     { "label": "Skip it", "set": { "skip_intro": "1" } }
+     { "label": "Skip after the first launch", "set": { "skip_intro": "after_first" } },
+     { "label": "Always skip", "set": { "skip_intro": "always" } },
+     { "label": "Never skip", "set": { "skip_intro": "never" } }
     ],
-    "defaults": { "skip_intro": "0" }
+    "defaults": { "skip_intro": "after_first" }
    },
    {
     "id": "volume", "label": "Volume", "group": "Game",
