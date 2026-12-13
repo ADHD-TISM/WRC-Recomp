@@ -1320,6 +1320,42 @@ void gsgl_flush(void) {
     u64 _c = __rdtsc(); gsgl_flush_(); g_tw[5] += __rdtsc() - _c;
 }
 /* the helpers of "2D layers at 1x" (gsgl_flush_) */
+/* 21:9 and 32:9 (and the game's 16:9): the 3D view is made for the wider picture, the 2D drawing (HUD, menus,
+ * videos) is not and would be stretched with the frame. So it is squeezed towards the middle by what the picture
+ * is wider than 4:3, and keeps its shape there (hud_shape = keep, the default).
+ *
+ * 2D is: flat (Q = 1 everywhere), no depth test or one depth for the whole batch, into a buffer as wide as the screen (the game composes into
+ * one it does not show and copies it over). Left as they are: full-width
+ * pieces (backgrounds, fades), untextured full-height strips (screen clears), copies of render targets and
+ * additive pieces while a sun flare is drawn (it sits on a 3D point). */
+static u32 shown_w = 512, shown_h = 224;   /* gsgl_present_rect */
+static float hud_factor(void) {
+    int ws_active(void); void ws_aspect(int, int *, int *);
+    if (g_cfg.hud_stretch || g_cfg.stretch) return 1.0f;
+    int an, ad; ws_aspect(ws_active(), &an, &ad);
+    return (4.0f * ad) / (3.0f * an);
+}
+static void squeeze_hud(const gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float k) {
+    if ((st->prim != 1 && st->prim != 2) || width != shown_w) return;
+    /* the sun's flare sits on a point of the 3D view: additive pieces stay while the game is drawing one
+       (it asks how much of the sun shows first). The menus' additive letters and glows move with the rest. */
+    extern volatile u64 g_flare_frame;
+    if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return;
+    for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;   /* perspective: a 3D batch */
+    if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
+    u32 per = st->prim == 2 ? 3 : 2;
+    float cx = 0.5f * shown_w;
+    float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
+    for (u32 i = 0; i + per <= n; i += per) {   /* piece by piece: one batch holds text and full-width bars */
+        float x0 = v[i].x, x1 = v[i].x, y0 = v[i].y, y1 = v[i].y;
+        for (u32 j = 1; j < per; j++) {
+            x0 = fminf(x0, v[i + j].x); x1 = fmaxf(x1, v[i + j].x); y0 = fminf(y0, v[i + j].y); y1 = fmaxf(y1, v[i + j].y);
+        }
+        if (x1 - x0 >= 0.97f * shown_w || (!st->tme && y1 - y0 >= 0.97f * view_h)) continue;
+        for (u32 j = 0; j < per; j++) v[i + j].x = cx + (v[i + j].x - cx) * k;
+    }
+}
+
 static void box3(const gs_vertex *q, float *b) {   /* x0, y0, x1, y1 */
     b[0] = fminf(q[0].x, fminf(q[1].x, q[2].x)); b[1] = fminf(q[0].y, fminf(q[1].y, q[2].y));
     b[2] = fmaxf(q[0].x, fmaxf(q[1].x, q[2].x)); b[3] = fmaxf(q[0].y, fmaxf(q[1].y, q[2].y));
@@ -1393,6 +1429,12 @@ static void gsgl_flush_(void) {
     if (!is_color_psm(st.fpsm)) {
         static int once; if (!once++) LOG("gs: draw to frame psm %x not supported\n", st.fpsm);
         return;
+    }
+    {   /* HUD and menus keep their shape at wide screens (squeeze_hud). First: the culling, the rows and the 1x
+           snap below must see where the pieces end up (Codex) */
+        float k = hud_factor(); u32 ty;
+        if (k < 1.0f && !(st.tme && is_color_psm(st.tpsm) && find_target(st.tbp, st.tbw, st.tpsm, &ty)))   /* not a drawn picture */
+            squeeze_hud(&st, vb, n, st.fbw * 64, k);
     }
     /* bounding box: a batch wholly outside the scissor draws nothing, so it is
      * dropped before its texture is looked up (no decode, no write-back) */
@@ -1999,6 +2041,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         }
         if (t) {
             src = t->tex;
+            shown_w = w; shown_h = h;
             u0 = (float)dbx / t->w; u1 = (float)(dbx + w) / t->w;
             v0 = (float)(dby + yoff) / TH; v1 = (float)(dby + yoff + h) / TH;
             if (shot) {

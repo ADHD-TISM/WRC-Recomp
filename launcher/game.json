@@ -30,7 +30,7 @@
   ["scale", "2", "Internal 3D resolution: 1 = original PS2, 2-8 = sharper, auto = what the screen needs"],
   ["fullscreen", "0", "1 = start in fullscreen (F11 or Alt+Enter switches while playing)"],
   ["window_size", "auto", "Window size in pixels (WxH), or auto"],
-  ["widescreen", "0", "Picture width: 0 = 4:3, 1 = 16:9 (the game's own mode), 21:9 or 32:9 (wider view; HUD stretches)"],
+  ["widescreen", "0", "Picture width: 0 = 4:3, 1 = 16:9 (the game's own mode), 21:9 or 32:9 (wider view)"],
   ["aspect", "4:3", "4:3 = console shape with black bars, stretch = fill the window"],
   ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear) or fsr (FSR 1)"],
   ["layers_2d", "native", "Menus, HUD and movies: native = at the PS2 resolution, scaled = at the 3D resolution"],
@@ -93,7 +93,7 @@
    },
    {
     "id": "widescreen", "label": "Widescreen", "group": "Picture",
-    "help": "16:9 is the game's own mode. 21:9 and 32:9 widen the view further; menus and the HUD stretch.",
+    "help": "16:9 is the game's own mode. 21:9 and 32:9 widen the view further; the HUD and menus keep their shape in the middle.",
     "choices": [
      { "label": "Off (4:3)", "set": { "widescreen": "0" } },
      { "label": "16:9", "set": { "widescreen": "1" } },

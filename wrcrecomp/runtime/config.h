@@ -45,6 +45,7 @@ typedef struct {
     int texture_dump;       /* write every texture the game draws to textures\dump (texpack.c) */
     int texture_pack;       /* draw the pictures of textures\pack in their place */
     int texture_memory;     /* MB of loaded pack pictures */
+    int hud_stretch;        /* hud_shape = stretch: 2D drawing stretches with the wider pictures (default: keeps its shape) */
     int frame_limit;        /* 0 = run as fast as possible */
     int vsync;              /* 1 = present in step with a 60/120 Hz display (gs_gl.c choose_vsync) */
     int vulkan;             /* renderer = vulkan: the Vulkan back end draws (gs_vk.c; GS_RENDERER=vulkan does the same) */

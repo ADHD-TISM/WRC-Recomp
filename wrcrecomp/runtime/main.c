@@ -218,6 +218,7 @@ static void trace_dump(void) {}
  * functions in its HOOKS set, so the runtime can look at or adjust arguments
  * (ee_hook below); an unknown hooked function logs its arguments (debug). */
 volatile int g_ws_active = -1;
+volatile u64 g_flare_frame;   /* the last frame the game asked how much of the sun shows */
 static int ws_last_wide = WS_16_9;   /* the wide ratio to come back to when the game's own option turns widescreen on */
 /* what is on screen: WS_OFF while the game's option is off, else the chosen ratio */
 int ws_active(void) {
@@ -289,6 +290,7 @@ void ee_bb(u32 a) {
 int gs_rowcache_get(u32 bitblt, u32 x0, u32 y, u32 out[32]);
 int ee_hook(u32 a) {
     if (a == 0x001609b0u || a == 0x001608a0u) { ws_camera(); return 0; }
+    if (a == 0x001618e0u) g_flare_frame = g_frame;   /* gs_gl.c squeeze_hud: a sun flare is being drawn */
     if (a == 0x0015abf0u) {   /* the game's fatal error: printf-style message, then an endless error screen */
         char msg[160]; u32 p = GW(4); int k = 0;
         while (k < 159 && mr8(p + k)) { msg[k] = (char)mr8(p + k); k++; }
