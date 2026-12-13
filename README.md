@@ -50,7 +50,7 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   a second player on another pad or the keyboard, in split screen.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
   8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1
-  among them), the game's own widescreen mode, windowed or full screen, V-Sync.
+  among them), 16:9, 21:9 and 32:9 widescreen (menus and HUD stretch), windowed or full screen, V-Sync.
 - An in-game settings menu (Esc).
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,
   Big Picture mode (the game starts full screen there), and a disc check

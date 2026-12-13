@@ -26,6 +26,9 @@ void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's b
 /* the present filters, in the menu's order */
 enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_FSR, FILTER_COUNT };
 
+/* widescreen, in the menu's order. The game knows off and on (16:9); the wider two replace its 16:9 at the camera */
+enum { WS_OFF, WS_16_9, WS_21_9, WS_32_9, WS_COUNT };
+
 /* skip_intro, in the menu's order */
 enum { SKIP_AFTER_FIRST, SKIP_ALWAYS, SKIP_NEVER, SKIP_COUNT };
 
@@ -35,7 +38,7 @@ typedef struct {
     int fullscreen;         /* borderless on the chosen monitor */
     int skip_intro;         /* SKIP_*: when X is pressed for the player during the intro movie */
     int intro_seen;         /* the settings file says the intro movie has played once (pad.c writes it) */
-    int widescreen;         /* 1 = 16:9: wider 3D view (camera hook in main.c) and a 16:9 picture */
+    int widescreen;         /* WS_*: wider 3D view (camera hooks in main.c) and a picture of that shape */
     int stretch;            /* 1 = fill the window instead of 4:3 */
     int filter;             /* FILTER_*: how the picture is scaled to the window */
     int scaled_2d;          /* layers_2d = scaled: menus, HUD and movies at the 3D resolution too (default: 1x) */

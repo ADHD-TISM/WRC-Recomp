@@ -1,6 +1,6 @@
 # Widescreen 21:9 and 32:9: plan (not started)
 
-Status 2026-12-12. Checklist section 5. Step 1 is done (the owner agreed). Steps 2 to 5 are not started.
+Status 2026-12-12. Checklist section 5. Steps 1 and 2 are done (the owner agreed). Steps 3 to 5 are not started.
 
 ## What exists
 
@@ -57,4 +57,4 @@ present aspect that follows it (`ws_active`, `gs_gl.c`), and a regen.
 
 ## Owner decision
 
-Start step 2, or leave widescreen at 16:9.
+Start step 3 (culling while driving), or stop here.

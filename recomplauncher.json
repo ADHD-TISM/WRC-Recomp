@@ -249,7 +249,7 @@
       "id": "widescreen",
       "label": "Widescreen",
       "group": "Picture",
-      "help": "The game's own 16:9 mode (also in its Options), shown at 16:9.",
+      "help": "16:9 is the game's own mode. 21:9 and 32:9 widen the view further; menus and the HUD stretch.",
       "choices": [
         {
           "label": "Off (4:3)",
@@ -261,6 +261,18 @@
           "label": "16:9",
           "set": {
             "widescreen": "1"
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "widescreen": "21:9"
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "widescreen": "32:9"
           }
         }
       ],

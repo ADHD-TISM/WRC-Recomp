@@ -218,7 +218,32 @@ static void trace_dump(void) {}
  * functions in its HOOKS set, so the runtime can look at or adjust arguments
  * (ee_hook below); an unknown hooked function logs its arguments (debug). */
 volatile int g_ws_active = -1;
-int ws_active(void) { return g_ws_active < 0 ? g_cfg.widescreen : g_ws_active; }
+static int ws_last_wide = WS_16_9;   /* the wide ratio to come back to when the game's own option turns widescreen on */
+/* what is on screen: WS_OFF while the game's option is off, else the chosen ratio */
+int ws_active(void) {
+    int mode = g_cfg.widescreen, on = g_ws_active < 0 ? mode != WS_OFF : g_ws_active;
+    return !on ? WS_OFF : mode != WS_OFF ? mode : ws_last_wide;
+}
+void ws_aspect(int mode, int *an, int *ad) {   /* 21:9 is 43:18, the shape of 3440 x 1440 */
+    static const int n[WS_COUNT] = { 4, 16, 43, 32 }, d[WS_COUNT] = { 3, 9, 18, 9 };
+    *an = n[mode]; *ad = d[mode];
+}
+/* the game's two camera setters take the aspect in f12: 4/3, or 16/9 with its widescreen option. 21:9 and
+   32:9 go in the place of 16/9. The game keeps the value and hands it back (global 0x22df54), so the other
+   wide ratios are replaced too: a change in the menu reaches the race view at once. */
+static void ws_camera(void) {
+    float a = ee.fpr[12].f;
+    if (a != 16.0f / 9.0f && a != 43.0f / 18.0f && a != 32.0f / 9.0f) return;
+    int mode = g_cfg.widescreen;
+    if (mode == WS_OFF) {   /* the game's own option was just turned on and ws_sync has not seen it yet: the
+                               chosen ratio (Codex). Else a 16:9 the game still holds after Off: as before */
+        u32 p = mr32(0x0022dd84u);
+        int on = p >= 0x00100000u && p <= 0x01ffff00u && !(p & 3) && mr32(p) == 0x01000098u && (mr32(p + 0x28) & 1);
+        mode = on ? ws_last_wide : WS_16_9;
+    }
+    int an, ad; ws_aspect(mode, &an, &ad);
+    ee.fpr[12].f = (float)an / (float)ad;
+}
 
 /* Widescreen: WRC has its own option (Options > Graphics > widescreen). With it on,
  * the game draws anamorphic 16:9 into its 4:3 frame; a 16:9 presentation then shows
@@ -234,6 +259,7 @@ void ws_sync(void) {
     int game = mr32(p + 0x28) & 1;
     static u64 first_valid; if (!first_valid) first_valid = g_frame ? g_frame : 1;
     if (last_cfg < 0) last_cfg = g_cfg.widescreen;
+    if (g_cfg.widescreen != WS_OFF) ws_last_wide = g_cfg.widescreen;
     if (g_cfg.widescreen != last_cfg) {                       /* changed on our side (menu, ini): tell the game */
         mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
         LOG("ws: widescreen %s (written to the game's setting)\n", game ? "on" : "off");
@@ -243,7 +269,7 @@ void ws_sync(void) {
         mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
         LOG("ws: the card's settings load changed widescreen; kept %s from wrc.ini (frame %llu)\n", game ? "on" : "off", (unsigned long long)g_frame);
     } else if (last_game >= 0 && game != last_game) {         /* changed in the game's own options */
-        g_cfg.widescreen = game;
+        g_cfg.widescreen = game ? ws_last_wide : WS_OFF;
         LOG("ws: widescreen %s (from the game's options) at frame %llu\n", game ? "on" : "off", (unsigned long long)g_frame);
     } else if (last_game < 0 && game != (g_cfg.widescreen != 0)) {   /* first sight: our setting wins */
         mw32(p + 0x28, (u32)(g_cfg.widescreen != 0)); game = g_cfg.widescreen != 0;
@@ -262,6 +288,7 @@ void ee_bb(u32 a) {
 
 int gs_rowcache_get(u32 bitblt, u32 x0, u32 y, u32 out[32]);
 int ee_hook(u32 a) {
+    if (a == 0x001609b0u || a == 0x001608a0u) { ws_camera(); return 0; }
     if (a == 0x0015abf0u) {   /* the game's fatal error: printf-style message, then an endless error screen */
         char msg[160]; u32 p = GW(4); int k = 0;
         while (k < 159 && mr8(p + k)) { msg[k] = (char)mr8(p + k); k++; }

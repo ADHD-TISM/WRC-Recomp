@@ -20,7 +20,7 @@ have not been run.
 | 2 | Graphics API | Partial | Vulkan (the default in the released builds) and OpenGL; pipeline cache on disk with warm-up | NVIDIA and Intel checks; alt-tab / hot-plug counts |
 | 3 | Display and window | Partial | Windowed, borderless fullscreen, vsync, `frame_limit`, full screen from Big Picture | Exclusive fullscreen; monitor picker by name; VRR and HDR not checked |
 | 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1; menus and HUD at PS2 resolution or at the 3D resolution (`layers_2d`); no seams seen at 2x, 4x, 8x in menu and race pictures | 4x full screen at 3440x1440 on a quiet PC (2026-12-12, two runs each, stage part): OpenGL 0 and 0 late pictures, Vulkan 0 and 3, Vulkan with `NO_VSYNC=1` 0 and 0. The earlier 25 late did not repeat: no code change |
-| 5 | Widescreen | Partial | 16:9 through the game's own option (anamorphic) | 21:9 and 32:9; FOV slider |
+| 5 | Widescreen | Partial | 16:9 through the game's own option; 21:9 and 32:9 at the two camera setters (pictures of stage 1) | Culling while driving, replays, split screen, menus and HUD at 21:9 (they stretch); FOV slider |
 | 9 | Save files | Partial | Card folders on the host; staged writes, undo of deletes, the newest 3 card backups; one game per card | A folder under the user profile (saves are in `game\memcard`); import and export of card images; checked in the game's own save flow by hand |
 | 10 | Controllers | Partial | Keyboard; SDL 3 pads (PlayStation, Switch and others; Vulkan only: with OpenGL, SDL halved the speed in many runs) with XInput as fallback; player 2, rumble, remapping (`padmap`), dead zone setting | A check with real pads; pause on unplug; glyphs |
 | 11 | Optimizations | Partial | Full 60 fps in real time on stages; VU1 code recompiled; EE, VU and graphics threads | Frame-time graph; 99th percentile record; 4x at 3440x1440 is near 60, not strictly |
@@ -58,5 +58,5 @@ In this order.
 2. Skip intro (13): a hand check.
 3. Licence file and About page (18): a hand check.
 4. Controllers (10): a check with real pads.
-5. Widescreen 21:9 and 32:9 (5, large): see `widescreen-plan.md`; waits for the owner.
+5. Widescreen (5): culling, split screen and HUD, see `widescreen-plan.md`.
 6. Logging (15): "Copy log".

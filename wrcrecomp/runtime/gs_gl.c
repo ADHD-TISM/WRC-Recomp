@@ -1894,8 +1894,8 @@ static int fsr_applies(float in_w, float in_h, int out_w, int out_h) { return ou
 /* The smallest internal resolution that gives the picture on screen at least one rendered pixel per screen pixel.
  * The display is 512 x 224 GS pixels, so the lines decide: 1440 lines of picture need 7x, 960 need 5x. */
 static int match_scale(int cw, int ch) {
-    extern int ws_active(void);
-    int ws = ws_active(), an = ws ? 16 : 4, ad = ws ? 9 : 3;
+    int ws_active(void); void ws_aspect(int, int *, int *);
+    int an, ad; ws_aspect(ws_active(), &an, &ad);
     int vw = cw, vh = cw * ad / an;
     if (vh > ch) { vh = ch; vw = ch * an / ad; }
     if (g_cfg.stretch) { vw = cw; vh = ch; }
@@ -2010,8 +2010,8 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     RECT cr; GetClientRect(wnd, &cr);
     int cw = cr.right, ch = cr.bottom;
     if (g_vkdev) {
-        extern int ws_active(void);
-        int ws = ws_active(), an = ws ? 16 : 4, ad = ws ? 9 : 3;
+        int ws_active(void); void ws_aspect(int, int *, int *);
+        int an, ad; ws_aspect(ws_active(), &an, &ad);
         int vw = cw, vh = cw * ad / an;
         if (vh > ch) { vh = ch; vw = ch * an / ad; }
         if (g_cfg.stretch) { vw = cw; vh = ch; }
@@ -2064,9 +2064,8 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
     cglColorMask(1, 1, 1, 1);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
     if (src) {
-        extern int ws_active(void);
-        int ws = ws_active();                     /* once: the EE thread may change it meanwhile */
-        int an = ws ? 16 : 4, ad = ws ? 9 : 3;   /* 4:3, or 16:9 with widescreen (as the cameras were made) */
+        int ws_active(void); void ws_aspect(int, int *, int *);
+        int an, ad; ws_aspect(ws_active(), &an, &ad);   /* the shape the cameras were made for; once: the EE thread may change it */
         int vw = cw, vh = cw * ad / an;
         if (vh > ch) { vh = ch; vw = ch * an / ad; }
         if (g_cfg.stretch) { vw = cw; vh = ch; }

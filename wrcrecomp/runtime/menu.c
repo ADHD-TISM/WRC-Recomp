@@ -97,8 +97,8 @@ static int sel = IT_RESUME, exit_armed, dirty[IT_N];
 static void value_text(int i, char *out, size_t n) {
     out[0] = 0;
     switch (i) {
-    case IT_WIDE: snprintf(out, n, "%s%s", g_cfg.widescreen ? "On (16:9)" : "Off (4:3)",
-                           g_cfg.widescreen != ws_active() ? ", next race" : ""); break;
+    case IT_WIDE: snprintf(out, n, "%s%s", ((const char *[]){ "Off (4:3)", "16:9", "21:9", "32:9" })[g_cfg.widescreen],
+                           (g_cfg.widescreen != WS_OFF) != (ws_active() != WS_OFF) ? ", next race" : ""); break;
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "Stretch to window" : "Keep shape"); break;
     case IT_FILTER: snprintf(out, n, "%s", ((const char *[]){ "Smooth", "Sharp pixels", "Bilinear", "Sharp bilinear", "FSR 1" })[g_cfg.filter]); break;
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
@@ -130,7 +130,8 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_PAD2: snprintf(out, n, "%s", g_cfg.pad2 == 0 ? "off" : g_cfg.pad2 == 2 ? "gamepad1" : "gamepad2"); break;
     case IT_SKIP: snprintf(out, n, "%s", config_skip_name(g_cfg.skip_intro)); break;
     case IT_DEADZONE: if (g_cfg.deadzone < 0) snprintf(out, n, "default"); else snprintf(out, n, "%d", g_cfg.deadzone); break;
-    default: snprintf(out, n, "%d", i == IT_WIDE ? g_cfg.widescreen : i == IT_VSYNC ? g_cfg.vsync :
+    case IT_WIDE: snprintf(out, n, "%s", ((const char *[]){ "0", "1", "21:9", "32:9" })[g_cfg.widescreen]); break;
+    default: snprintf(out, n, "%d", i == IT_VSYNC ? g_cfg.vsync :
                       i == IT_PAD ? g_cfg.gamepad : g_cfg.rumble); break;
     }
 }
@@ -138,7 +139,7 @@ static void ini_value(int i, char *out, size_t n) {
 /* left / right on item i (dir -1 / +1) */
 static void change(int i, int dir) {
     switch (i) {
-    case IT_WIDE: g_cfg.widescreen = !g_cfg.widescreen; break;
+    case IT_WIDE: g_cfg.widescreen = (g_cfg.widescreen + (dir > 0 ? 1 : WS_COUNT - 1)) % WS_COUNT; break;
     case IT_ASPECT: g_cfg.stretch = !g_cfg.stretch; break;
     case IT_FILTER: g_cfg.filter = (g_cfg.filter + (dir > 0 ? 1 : FILTER_COUNT - 1)) % FILTER_COUNT; break;
     case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
