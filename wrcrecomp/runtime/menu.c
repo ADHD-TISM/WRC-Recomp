@@ -38,10 +38,10 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_2D, IT_SKIP,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_DEADZONE, IT_PAD2, IT_REMAP, IT_ABOUT, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_DEADZONE, IT_PAD2, IT_REMAP, IT_LOGS, IT_ABOUT, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Menus and HUD", "Skip intro movie",
-    "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Stick dead zone", "Player 2 pad", "Remap controller", "About", "Exit game",
+    "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Stick dead zone", "Player 2 pad", "Remap controller", "Open log folder", "About", "Exit game",
 };
 
 /* the remap page: Back, Reset, then one row per PS2 control in two columns */
@@ -71,6 +71,19 @@ const char *app_version(void) {
     if (f) { if (!fgets(v, sizeof v, f)) v[0] = 0; fclose(f); v[strcspn(v, "\r\n")] = 0; }
     if (!v[0]) snprintf(v, sizeof v, "development build");
     return v;
+}
+/* the game folder (the current directory: wrc.log and the older logs) in Explorer */
+static void open_log_folder(void) {
+    wchar_t dir[MAX_PATH], exe[MAX_PATH], cmd[2 * MAX_PATH + 8];
+    DWORD n = GetCurrentDirectoryW(MAX_PATH, dir);
+    UINT w = GetWindowsDirectoryW(exe, MAX_PATH - 16);
+    if (!n || n >= MAX_PATH || !w || w >= MAX_PATH - 16) { LOG("menu: cannot find the log folder\n"); return; }
+    wcscat(exe, L"\\explorer.exe");
+    _snwprintf(cmd, 2 * MAX_PATH + 8, L"\"%ls\" \"%ls\"", exe, dir);
+    STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { LOG("menu: cannot start Explorer (error %lu)\n", (unsigned long)GetLastError()); return; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    LOG("menu: opened the log folder\n");
 }
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
@@ -482,6 +495,7 @@ static void run_menu(void) {
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_REMAP) { page = 1; sel2 = RM_FIRST; }
                 else if (sel == IT_ABOUT) { page = 2; n = 0; }
+                else if (sel == IT_LOGS) open_log_folder();
                 else if (sel == IT_EXIT) {
                     /* a failed save is shown first; a second press after that exits anyway (Codex) */
                     if (exit_armed) {

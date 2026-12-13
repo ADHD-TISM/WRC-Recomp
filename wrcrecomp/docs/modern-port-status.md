@@ -26,7 +26,7 @@ have not been run.
 | 11 | Optimizations | Partial | Full 60 fps in real time on stages; VU1 code recompiled; EE, VU and graphics threads | Frame-time graph; 99th percentile record; 4x at 3440x1440 is near 60, not strictly |
 | 13 | Skip intro (the P0 item) | Partial | `skip_intro` = `after_first` (default) / `always` / `never`; tested with a test settings file | The logos still show; not tried by hand |
 | 14 | Disc handling | Partial | `.iso` and `.bin` read by the launcher; `.chd` through RecompLauncher's plain copy (not released); serial check; Redump dump listed in the manifest | A hash check in our own launcher; its own `.chd` and `.bin`/`.cue` reading; a distinct message for a modified dump |
-| 15 | Logging and crashes | Partial | 10 logs (`wrc.log`, `wrc_prev.log`, `wrc_2.log` to `wrc_9.log`); minidump and crash dialog | Log levels; "Open log folder" and "Copy log"; user names stripped |
+| 15 | Logging and crashes | Partial | 10 logs (`wrc.log`, `wrc_prev.log`, `wrc_2.log` to `wrc_9.log`); minidump and crash dialog; "Open log folder" in the menu | Log levels; "Copy log"; user names stripped |
 | 16 | Regression tests | Partial | `--turbo`, `PAD_SCRIPT`, autopilot, 17-shot reference route, `VU_CHECK` | A replay per level or mode; a frame-time gate |
 | 17 | Config versioning | Partial | Version line, a backup before adding it, numbers clamped, unknown keys logged, saved atomically | A save from the game's menu checked by hand; a config of each release loaded |
 | 18 | Licences | Done | MIT `LICENSE`; `wrcrecomp/THIRD_PARTY_LICENSES.txt`; an About page in the menu (version, licences); `THIRD_PARTY_NOTICES.txt` (Python) in the release zip | Not seen by hand |
@@ -58,5 +58,5 @@ In this order.
 2. Skip intro (13): a hand check.
 3. Licence file and About page (18): a hand check.
 4. Controllers (10): a check with real pads.
-5. Widescreen 21:9 and 32:9 (5, large).
-6. Logging (15): "Open log folder".
+5. Widescreen 21:9 and 32:9 (5, large): see `widescreen-plan.md`; waits for the owner.
+6. Logging (15): "Copy log".
