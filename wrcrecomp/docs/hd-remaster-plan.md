@@ -18,7 +18,9 @@ Status 2026-12-13. Phases 0 and 1 are built (`runtime/texpack.c`); phases 2 to 7
 Seen in the dump: road, snow, rock and sky tiles; sponsor boards; car liveries and interiors; spectators; faces of
 drivers; fonts; logos; the HUD's pace-note arrows.
 
-Estimate for the whole game: 1,500 to 2,500 different textures. The exact number needs a dump of every rally.
+A championship drive by the autopilot (999,940 frames, 60 stage finishes, 2026-12-13) with the dump on wrote
+**1,350 different textures**, 45 MB of PNG files, with no crash. It covers the championship only, with one car and
+one card: other cars, two-player mode and the other menus will add some.
 
 ## 2. Design
 
