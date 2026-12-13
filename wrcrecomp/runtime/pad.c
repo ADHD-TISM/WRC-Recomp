@@ -81,12 +81,11 @@ static int xi_read(DWORD idx, xi_state *x) {
 
 static void xi_load(void) {
     xi_tried = 1;
-    /* SDL3.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only). Not with the
-       OpenGL renderer: with SDL's gamepads open it often ran at half speed (about 30 ms of driver waits per
-       frame; 2026-12-12, AMD). Vulkan, the default, did not. */
-    extern int g_vkdev;
-    char why[128] = "the OpenGL renderer: SDL slowed it";
-    if (g_vkdev && plat_sdlpad_open(why, sizeof why)) {
+    /* SDL3.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only). Known issue:
+       on 2026-12-12 (AMD) many OpenGL runs with SDL open were at half speed; not reproduced an hour later,
+       cause unknown (docs/modern-port-status.md). The owner keeps SDL on for both renderers. */
+    char why[128];
+    if (plat_sdlpad_open(why, sizeof why)) {
         xi_get = (DWORD (WINAPI *)(DWORD, xi_state *))plat_xinput_get;   /* one convention on x86-64 */
         xi_set = (DWORD (WINAPI *)(DWORD, xi_vibration *))plat_xinput_set;
         LOG("pad: gamepads read through %s\n", why);

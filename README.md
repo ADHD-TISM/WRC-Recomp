@@ -44,9 +44,10 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   records.
 - Memory card saves (files next to the game), written safely, with the last 3
   copies of the card kept.
-- Keyboard and gamepads (Xbox; with the Vulkan renderer also PlayStation, Switch
-  and others, through SDL 3), with vibration, a dead zone setting and button
-  remapping;
+- Keyboard and gamepads (Xbox, PlayStation, Switch and others, through SDL 3),
+  with vibration, a dead zone setting and button remapping. PlayStation and
+  Switch pads are not yet tried on real hardware: please report how yours works,
+  with `wrc.log` ("Open log folder" in the Esc menu);
   a second player on another pad or the keyboard, in split screen.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
   8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1
