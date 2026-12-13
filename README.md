@@ -44,7 +44,8 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   records.
 - Memory card saves (files next to the game), written safely, with the last 3
   copies of the card kept.
-- Keyboard and Xbox-style gamepads, with vibration and button remapping;
+- Keyboard and gamepads (Xbox, PlayStation, Switch and others, through SDL 3),
+  with vibration, a dead zone setting and button remapping;
   a second player on another pad or the keyboard, in split screen.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
   8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1

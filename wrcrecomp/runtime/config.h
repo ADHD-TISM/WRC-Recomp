@@ -42,7 +42,8 @@ typedef struct {
     int frame_limit;        /* 0 = run as fast as possible */
     int vsync;              /* 1 = present in step with a 60/120 Hz display (gs_gl.c choose_vsync) */
     int vulkan;             /* renderer = vulkan: the Vulkan back end draws (gs_vk.c; GS_RENDERER=vulkan does the same) */
-    int gamepad;            /* 0 = ignore XInput pads */
+    int gamepad;            /* 0 = ignore gamepads */
+    int deadzone;           /* stick dead zone in percent, -1 = XInput's own values */
     int rumble;             /* 1 = gamepad vibration when the game asks for it */
     int pad2;               /* player 2 (port 2): 0 off, 1 second XInput pad, 2 first XInput pad (keyboard stays player 1) */
     int keys[CFG_NKEYS][2]; /* virtual-key codes, 0 = none */

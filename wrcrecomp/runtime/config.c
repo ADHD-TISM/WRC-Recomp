@@ -9,7 +9,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
-    .frame_limit = 1, .vsync = 1, .gamepad = 1, .pad2 = 1, .rumble = 1,
+    .frame_limit = 1, .vsync = 1, .gamepad = 1, .deadzone = -1, .pad2 = 1, .rumble = 1,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -144,6 +144,7 @@ static void set(const char *k, char *v, int line) {
                                        if (number(v, 0, 100, &n) && !getenv("SPU_VOLUME")) { snprintf(e, sizeof e, "SPU_VOLUME=%d", n); _putenv(e); } }
     else if (!_stricmp(k, "gs_thread")) g_gs_thread_cfg = as_bool(v);
     else if (!_stricmp(k, "gamepad")) g_cfg.gamepad = as_bool(v);
+    else if (!_stricmp(k, "deadzone")) { if (!_stricmp(v, "default")) g_cfg.deadzone = -1; else number(v, 0, 50, &g_cfg.deadzone); }
     else if (!_stricmp(k, "widescreen")) g_cfg.widescreen = as_bool(v);
     else if (!_stricmp(k, "skip_intro")) {   /* yes and no words stay valid: 1 = always, 0 = never (config_load: older files) */
         int no = !_stricmp(v, "0") || !_stricmp(v, "off") || !_stricmp(v, "false") || !_stricmp(v, "no");

@@ -37,7 +37,8 @@
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
   ["skip_intro", "after_first", "Intro movie: after_first = plays on the first launch, then skipped; always = skipped; never = plays (the logos always show)"],
   ["volume", "100", "Game sound volume in percent"],
-  ["gamepad", "1", "1 = use the first Xbox-style (XInput) gamepad as well as the keyboard"],
+  ["gamepad", "1", "1 = use the first gamepad (Xbox, PlayStation, Switch and others) as well as the keyboard"],
+  ["deadzone", "default", "Stick dead zone in percent (0-50), or default"],
   ["rumble", "1", "1 = the gamepad vibrates when the game asks for it"],
   ["pad2", "gamepad2", "Player 2 (two-player mode): gamepad2 = the second gamepad, gamepad1 = the first (player 1 then uses the keyboard), off"]
  ],
@@ -161,6 +162,20 @@
      { "label": "Off (keyboard only)", "set": { "gamepad": "0" } }
     ],
     "defaults": { "gamepad": "1" }
+   },
+   {
+    "id": "deadzone", "label": "Stick dead zone", "group": "Controls",
+    "help": "How far a stick must move before the game sees it. Raise it if a resting stick steers.",
+    "choices": [
+     { "label": "Default", "set": { "deadzone": "default" } },
+     { "label": "5%", "set": { "deadzone": "5" } },
+     { "label": "10%", "set": { "deadzone": "10" } },
+     { "label": "15%", "set": { "deadzone": "15" } },
+     { "label": "20%", "set": { "deadzone": "20" } },
+     { "label": "30%", "set": { "deadzone": "30" } },
+     { "label": "40%", "set": { "deadzone": "40" } }
+    ],
+    "defaults": { "deadzone": "default" }
    },
    {
     "id": "rumble", "label": "Vibration", "group": "Controls",

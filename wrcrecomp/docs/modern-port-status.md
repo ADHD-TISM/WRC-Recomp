@@ -22,7 +22,7 @@ have not been run.
 | 4 | Resolution scaling | Partial | Internal resolution 1x to 8x and match screen; filters: smooth, nearest, bilinear, sharp bilinear, FSR 1; menus and HUD at PS2 resolution or at the 3D resolution (`layers_2d`); no seams seen at 2x, 4x, 8x in menu and race pictures | 4x full screen at 3440x1440 on a quiet PC (2026-12-12, two runs each, stage part): OpenGL 0 and 0 late pictures, Vulkan 0 and 3, Vulkan with `NO_VSYNC=1` 0 and 0. The earlier 25 late did not repeat: no code change |
 | 5 | Widescreen | Partial | 16:9 through the game's own option (anamorphic) | 21:9 and 32:9; FOV slider |
 | 9 | Save files | Partial | Card folders on the host; staged writes, undo of deletes, the newest 3 card backups; one game per card | A folder under the user profile (saves are in `game\memcard`); import and export of card images; checked in the game's own save flow by hand |
-| 10 | Controllers | Partial | Keyboard, XInput pads, player 2, rumble, remapping (`padmap`), rescaled stick deadzone | SDL pads (PlayStation, Switch); deadzone setting; pause on unplug; glyphs |
+| 10 | Controllers | Partial | Keyboard; SDL 3 pads (PlayStation, Switch and others) with XInput as fallback; player 2, rumble, remapping (`padmap`), dead zone setting | A check with real pads; pause on unplug; glyphs |
 | 11 | Optimizations | Partial | Full 60 fps in real time on stages; VU1 code recompiled; EE, VU and graphics threads | Frame-time graph; 99th percentile record; 4x at 3440x1440 is near 60, not strictly |
 | 13 | Skip intro (the P0 item) | Partial | `skip_intro` = `after_first` (default) / `always` / `never`; tested with a test settings file | The logos still show; not tried by hand |
 | 14 | Disc handling | Partial | `.iso` and `.bin` read by the launcher; `.chd` through RecompLauncher's plain copy (not released); serial check; Redump dump listed in the manifest | A hash check in our own launcher; its own `.chd` and `.bin`/`.cue` reading; a distinct message for a modified dump |
@@ -57,6 +57,6 @@ In this order.
 1. Resolution scaling (4): motion vectors, see `motion-vectors.md` (owner decides).
 2. Skip intro (13): a hand check.
 3. Licence file and About page (18): a hand check.
-4. SDL pads and deadzone setting (10).
+4. Controllers (10): a check with real pads.
 5. Widescreen 21:9 and 32:9 (5, large).
 6. Logging (15): "Open log folder".

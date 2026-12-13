@@ -30,6 +30,7 @@
 #include "rt.h"
 #include "config.h"
 #include "iop.h"
+#include "sdlpad.h"
 #include <windows.h>
 #include <stdlib.h>
 #include <math.h>
@@ -54,10 +55,7 @@ static u32 act_buf[2];                  /* IOP address per port (slot 0), 0 = no
 static u8 act_align[2][6] = { { 0, 1, 0xff, 0xff, 0xff, 0xff }, { 0, 1, 0xff, 0xff, 0xff, 0xff } };
 
 /* ---- host input ------------------------------------------------------------ */
-typedef struct { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; } xi_gamepad;
-typedef struct { DWORD packet; xi_gamepad g; } xi_state;
 static DWORD (WINAPI *xi_get)(DWORD, xi_state *);
-typedef struct { WORD left, right; } xi_vibration;     /* left = low-frequency (large) motor */
 static DWORD (WINAPI *xi_set)(DWORD, xi_vibration *);
 static int xi_tried;
 static void xi_load(void);
@@ -83,6 +81,15 @@ static int xi_read(DWORD idx, xi_state *x) {
 
 static void xi_load(void) {
     xi_tried = 1;
+    /* SDL3.dll next to the exe first (every kind of pad), else XInput (Xbox-style pads only) */
+    char why[128];
+    if (plat_sdlpad_open(why, sizeof why)) {
+        xi_get = (DWORD (WINAPI *)(DWORD, xi_state *))plat_xinput_get;   /* one convention on x86-64 */
+        xi_set = (DWORD (WINAPI *)(DWORD, xi_vibration *))plat_xinput_set;
+        LOG("pad: gamepads read through %s\n", why);
+        return;
+    }
+    LOG("pad: SDL not used (%s): Xbox-style (XInput) pads only\n", why);
     const char *dlls[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
     for (int i = 0; i < 3 && !xi_get; i++) {
         HMODULE m = LoadLibraryA(dlls[i]);
@@ -135,6 +142,7 @@ int pad_menu_buttons2(int b2[2]) {
     b2[0] = b2[1] = 0;
     if (!xi_tried) xi_load();
     if (!xi_get) return 0;
+    plat_sdlpad_pump();      /* the menu pauses the game: no vblank does it then */
     extern volatile int g_menu_open;
     int slot[2]; menu_slots(slot);
     /* only slots pad_vsync found a pad in (it keeps the miss count); while the
@@ -553,8 +561,10 @@ static void pad_sources(const xi_state *x, u8 v[PS_N]) {
 #define DIR(raw, dz, neg, pos) do { int r_ = (raw); if (r_ < -32767) r_ = -32767; \
         if (r_ > (dz)) v[pos] = (u8)(1 + (r_ - (dz)) * 254 / (32767 - (dz))); \
         else if (r_ < -(dz)) v[neg] = (u8)(1 + (-r_ - (dz)) * 254 / (32767 - (dz))); } while (0)
-    DIR(x->g.lx, 7849, PS_LSL, PS_LSR); DIR(x->g.ly, 7849, PS_LSD, PS_LSU);   /* XInput y: up is positive */
-    DIR(x->g.rx, 8689, PS_RSL, PS_RSR); DIR(x->g.ry, 8689, PS_RSD, PS_RSU);
+    /* the dead zone: XInput's own values, or the deadzone setting (percent of the travel) for both sticks */
+    int dl = g_cfg.deadzone < 0 ? 7849 : g_cfg.deadzone * 32767 / 100, dr = g_cfg.deadzone < 0 ? 8689 : dl;
+    DIR(x->g.lx, dl, PS_LSL, PS_LSR); DIR(x->g.ly, dl, PS_LSD, PS_LSU);   /* XInput y: up is positive */
+    DIR(x->g.rx, dr, PS_RSL, PS_RSR); DIR(x->g.ry, dr, PS_RSD, PS_RSU);
 #undef DIR
 }
 /* how far an input must go to count as a press of a PS2 button */
@@ -688,6 +698,7 @@ static void write_frame(int port, int slot, const pad_in *in, int plugged) {
 
 void pad_vsync(void) {
     static u16 last[2]; static int was[2] = { -1, -1 };
+    plat_sdlpad_pump();      /* every vblank, a --turbo or --no-window run too (Codex) */
     for (int p = 0; p < 2; p++) {
         pad_in in;
         int plugged = read_host(p, &in);

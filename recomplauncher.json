@@ -64,7 +64,7 @@
       {
         "id": "downloads",
         "label": "Download the build tools and the project's source",
-        "note": "From GitHub, kept in the game's folder: this project's source and the llvm-mingw C compiler (about 190 MB).",
+        "note": "From GitHub, kept in the game's folder: this project's source and the llvm-mingw C compiler (about 190 MB), and SDL3 for gamepads (about 1.2 MB).",
         "required": true,
         "args": [
           "--accept-downloads"
@@ -443,6 +443,59 @@
       ],
       "defaults": {
         "gamepad": "1"
+      }
+    },
+    {
+      "id": "deadzone",
+      "label": "Stick dead zone",
+      "group": "Controls",
+      "help": "How far a stick must move before the game sees it. Raise it if a resting stick steers.",
+      "choices": [
+        {
+          "label": "Default",
+          "set": {
+            "deadzone": "default"
+          }
+        },
+        {
+          "label": "5%",
+          "set": {
+            "deadzone": "5"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "deadzone": "10"
+          }
+        },
+        {
+          "label": "15%",
+          "set": {
+            "deadzone": "15"
+          }
+        },
+        {
+          "label": "20%",
+          "set": {
+            "deadzone": "20"
+          }
+        },
+        {
+          "label": "30%",
+          "set": {
+            "deadzone": "30"
+          }
+        },
+        {
+          "label": "40%",
+          "set": {
+            "deadzone": "40"
+          }
+        }
+      ],
+      "defaults": {
+        "deadzone": "default"
       }
     },
     {

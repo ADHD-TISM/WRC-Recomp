@@ -97,6 +97,13 @@ LLVM_SKIP = ("aarch64-w64-mingw32/", "armv7-w64-mingw32/", "i686-w64-mingw32/", 
 PY_URL = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
 PY_SHA256 = "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb"
 PY_NAME = "python-3.12.8-embed-amd64"
+# SDL3.dll for the game's gamepads on Windows (runtime/sdlpad_win.c: PlayStation, Switch and DirectInput pads
+# besides Xbox ones): the official SDL release (zlib licence), pinned and checked. Optional: without it the game
+# reads Xbox-style (XInput) pads only, so a failed download never stops the setup.
+SDL_NAME = "SDL3-3.4.20-win32-x64"
+SDL_URL = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/%s.zip" % SDL_NAME
+SDL_SHA256 = "368bed8b24e44ad9ea372990814f2343fcfb9e468abb7f8f4a3bc146c7304752"
+SDL_DLL = "SDL3.dll"
 TOOL_MARK = "ps2l-tools-version.txt"     # in tools/llvm-mingw and tools/python: which pinned version is there
 
 
@@ -106,6 +113,7 @@ class Paths:
     def __init__(self, root):
         self.root = os.path.abspath(root)
         self.tools = os.path.join(self.root, "tools")
+        self.sdldir = os.path.join(self.tools, "sdl3")
         self.project = os.path.join(self.root, GAME["project_dir"])
         self.work = os.path.join(self.root, "work")
         self.dl = os.path.join(self.work, "dl")
@@ -836,6 +844,60 @@ def write_about(P, C):
         shutil.copyfile(lic, os.path.join(P.game, "THIRD_PARTY_LICENSES.txt"))
 
 
+def sdl_current(P):
+    """The pinned SDL3.dll is in tools/sdl3 (with its version mark)."""
+    return _tool_current(P.sdldir, os.path.join(P.sdldir, SDL_DLL), SDL_NAME)
+
+
+def ensure_sdl(P, accept, log):
+    """Windows: SDL3.dll next to the game, for every kind of gamepad. Downloaded once into tools/sdl3 (only with
+    accept), then copied into game/ when missing or different. Best effort: a failure is logged and the game keeps
+    to XInput pads."""
+    if os.name != "nt":
+        return
+    failed = P.sdldir + ".failed"        # a failed download is tried again only after a day, not on every start
+    try:
+        if not sdl_current(P):
+            if not accept:
+                log("gamepads: SDL3 is not downloaded (--accept-downloads not given): Xbox-style pads only")
+                return
+            try:
+                if time.time() - os.path.getmtime(failed) < 86400:
+                    log("gamepads: the SDL3 download failed less than a day ago: Xbox-style pads only for now")
+                    return
+            except OSError:
+                pass
+            z = os.path.join(P.dl, SDL_NAME + ".zip")
+            log("downloading SDL3 for gamepads (about 1.2 MB)")
+            fetch(SDL_URL, z, log, SDL_SHA256, "SDL3")
+            tmp = P.sdldir + ".tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            safe_extract(z, tmp)          # SDL3.dll, LICENSE.txt (the licence notice), README.md, INSTALL.md
+            if not os.path.isfile(os.path.join(tmp, SDL_DLL)):
+                raise Fail("the SDL3 download has no %s" % SDL_DLL)
+            _mark_tool(tmp, SDL_NAME)
+            replace_dir(tmp, P.sdldir)
+            for f in (z, failed):         # SDL is installed now: a file held open (a virus scan) must not stop the copy
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+        src, dst = os.path.join(P.sdldir, SDL_DLL), os.path.join(P.game, SDL_DLL)
+        if os.path.isdir(P.game) and not (os.path.isfile(dst) and sha256_file(dst) == sha256_file(src)):
+            shutil.copyfile(src, dst + ".tmp")
+            os.replace(dst + ".tmp", dst)
+            log("gamepads: %s placed next to the game" % SDL_DLL)
+    except (Fail, OSError) as e:
+        log("gamepads: SDL3 could not be set up (%s): Xbox-style pads only" % e)
+        if not sdl_current(P):           # the download failed: wait a day before the next try
+            try:
+                os.makedirs(P.tools, exist_ok=True)
+                with open(failed, "w", encoding="utf-8") as f:
+                    f.write("%s\n" % e)
+            except OSError:
+                pass
+
+
 def compile_game(P, C, log, progress=None):
     if not toolchain_ok(P):
         raise Fail("the build tools are not downloaded yet (download)")
@@ -1165,6 +1227,7 @@ def prepare(P, C, accept, log):
         install_project(P, C, log, want=release_tag())
     if generated_ok(P, C, disc) and built_ok(P, C):
         write_about(P, C)      # this path never reaches compile_game (Codex)
+        ensure_sdl(P, accept, log)
         say(1, "Already built")
         return 0
     say(0.25, "Translating the game's code from your disc")
@@ -1177,6 +1240,7 @@ def prepare(P, C, accept, log):
         log(s)
     compile_game(P, C, build_log,
                  lambda d, n: say(0.4 + 0.55 * d / max(n, 1), "Building the game (%d of %d files)" % (d, n)))
+    ensure_sdl(P, accept, log)
     say(1, "Ready to play")
     return 0
 
@@ -1226,6 +1290,7 @@ def cli(argv):
             install_project(P, C, log)
         elif what == "build":
             build_all(P, C, C.get("disc"), log)
+            ensure_sdl(P, accept, log)
         elif what == "play":
             play(P, C, log)
         elif what == "run":            # like play, but stays until the game ends and returns its exit code

@@ -24,7 +24,7 @@ def build(g):
         # runs, and pythonw.exe is common (mkrelease.py renames it in the zip)
         program, pre = ["python/%s.exe" % prog], ["-I", "{install}/ps2launcher.py"]
         note = ("From GitHub, kept in the game's folder: this project's source and the llvm-mingw C compiler "
-                "(about 190 MB).")
+                "(about 190 MB), and SDL3 for gamepads (about 1.2 MB).")
     else:
         program, pre = [prog + ".exe"], []
         note = ("From GitHub and python.org, kept in the game's folder: this project's source, the llvm-mingw C "
