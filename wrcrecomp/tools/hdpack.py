@@ -1,0 +1,244 @@
+"""Make an HD texture pack from a texture dump.
+
+    python -I hdpack.py <game folder> --upscaler "C:\\path\\realesrgan-ncnn-vulkan.exe" [--model realesrgan-x4plus]
+
+Reads <game folder>\\textures\\dump\\<hash>.png (wrc.ini texture_dump = 1) and writes textures\\pack\\<hash>.png at
+4 times the size. Pictures already in the pack are left alone, so hand-made ones stay and a second run only does
+the new ones. The upscaler is run once over a folder: <upscaler> -i <in> -o <out> -n <model> -s 4.
+
+What each picture goes through:
+ - transparent pixels take their neighbours' colour, so the upscaler does not pull their hidden colour into edges;
+ - a border wrapped round from the opposite side, cut off again afterwards, so tiling road and rock have no seams;
+ - alpha is enlarged separately, linearly, so it never passes its old values (the model never sees it).
+
+textures\\keep.txt lists hashes (one a line) that must not be redrawn by a model, such as faces and logos: they are
+enlarged by plain bicubic resampling. --plain does that for every picture (no upscaler needed).
+
+Standard library only. The pack is made from the game's art: it stays on your PC.
+"""
+import argparse, os, shlex, shutil, struct, subprocess, sys, tempfile, zlib
+
+K = 4           # the size factor (texpack.c accepts 2, 4, 8)
+PAD = 16        # wrapped border, in original pixels
+BLEED = 8       # passes that carry colour into fully transparent pixels
+
+
+def read_png(path):
+    """(width, height, RGBA bytes) of an 8-bit RGB or RGBA PNG."""
+    with open(path, "rb") as f:
+        b = f.read()
+    if b[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("%s is not a PNG" % path)
+    i, idat, head = 8, [], None
+    while i + 8 <= len(b):
+        n = struct.unpack_from(">I", b, i)[0]
+        t, d = b[i + 4:i + 8], b[i + 8:i + 8 + n]
+        i += 12 + n
+        if t == b"IHDR":
+            head = struct.unpack_from(">IIBBBBB", d)
+        elif t == b"IDAT":
+            idat.append(d)
+    w, h, depth, ct, _, _, lace = head
+    if depth != 8 or ct not in (2, 6) or lace:
+        raise ValueError("%s: only plain 8-bit RGB and RGBA PNG files are read" % path)
+    bpp = 4 if ct == 6 else 3
+    stride = w * bpp
+    raw = zlib.decompress(b"".join(idat))
+    prev, out, k = bytearray(stride), bytearray(), 0
+    for _y in range(h):
+        kind, line = raw[k], bytearray(raw[k + 1:k + 1 + stride])
+        k += 1 + stride
+        if kind == 1:
+            for x in range(bpp, stride):
+                line[x] = (line[x] + line[x - bpp]) & 255
+        elif kind == 2:
+            line = bytearray((a + c) & 255 for a, c in zip(line, prev))
+        elif kind == 3:
+            for x in range(stride):
+                line[x] = (line[x] + (((line[x - bpp] if x >= bpp else 0) + prev[x]) >> 1)) & 255
+        elif kind == 4:
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                u = prev[x]
+                c = prev[x - bpp] if x >= bpp else 0
+                pa, pb, pc = abs(u - c), abs(a - c), abs(a + u - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else u if pb <= pc else c)) & 255
+        prev = line
+        out += line
+    if bpp == 3:
+        rgba = bytearray(w * h * 4)
+        for c in range(3):
+            rgba[c::4] = out[c::3]
+        rgba[3::4] = b"\xff" * (w * h)
+        return w, h, bytes(rgba)
+    return w, h, bytes(out)
+
+
+def write_png(path, w, h, rgba):
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    raw = b"".join(b"\0" + rgba[y * w * 4:(y + 1) * w * 4] for y in range(h))
+    with open(path + ".new", "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    os.replace(path + ".new", path)
+
+
+def bleed(w, h, rgba):
+    """Colour into pixels of alpha 0 from their visible neighbours, BLEED pixels deep."""
+    if 0 not in rgba[3::4]:
+        return rgba
+    px = bytearray(rgba)
+    known = bytearray(1 if a else 0 for a in rgba[3::4])
+    for _ in range(BLEED):
+        found = []
+        for i in range(w * h):
+            if known[i]:
+                continue
+            x, y = i % w, i // w
+            near = [j for j, ok in ((i - 1, x > 0), (i + 1, x < w - 1), (i - w, y > 0), (i + w, y < h - 1))
+                    if ok and known[j]]
+            if near:
+                found.append((i, [sum(px[j * 4 + c] for j in near) // len(near) for c in range(3)]))
+        if not found:
+            break
+        for i, col in found:
+            px[i * 4:i * 4 + 3] = bytes(col)
+            known[i] = 1
+    return bytes(px)
+
+
+def pad_wrap(w, h, rgba, p):
+    """The picture with a border of p pixels taken from its opposite sides."""
+    rows = [rgba[y * w * 4:(y + 1) * w * 4] for y in range(h)]
+    q = min(p, w)
+    wide = [(r[-q * 4:] + r + r[:q * 4]) for r in rows]
+    r = min(p, h)
+    wide = wide[-r:] + wide + wide[:r]
+    return w + 2 * q, h + 2 * r, b"".join(wide), q, r
+
+
+def crop(w, rgba, x0, y0, cw, ch):
+    return b"".join(rgba[((y0 + y) * w + x0) * 4:((y0 + y) * w + x0 + cw) * 4] for y in range(ch))
+
+
+def _weights(n, k, linear=False):
+    """For each of n*k output positions: 4 source indices (wrapped) and bicubic (Catmull-Rom) weights,
+    or linear ones (never above or below the two sources: alpha)."""
+    out = []
+    for o in range(n * k):
+        s = (o + 0.5) / k - 0.5
+        i = int(s // 1)
+        t = s - i
+        w = (((-0.5 * t + 1.0) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1.0,
+             ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t)
+        if linear:
+            w = (0.0, 1.0 - t, t, 0.0)
+        out.append(((i - 1) % n, i % n, (i + 1) % n, (i + 2) % n, w[0], w[1], w[2], w[3]))
+    return out
+
+
+def enlarge(w, h, plane, k, linear=False):
+    """One channel (bytes, w*h) enlarged k times, edges wrapping."""
+    if len(set(plane)) == 1:
+        return bytes([plane[0]]) * (w * k * h * k)
+    wx, wy = _weights(w, k, linear), _weights(h, k, linear)
+    mid = []
+    for y in range(h):
+        r = plane[y * w:(y + 1) * w]
+        mid.append([r[a] * p + r[b] * q + r[c] * s + r[d] * t for a, b, c, d, p, q, s, t in wx])
+    out = bytearray()
+    for a, b, c, d, p, q, s, t in wy:
+        out += bytes(min(255, max(0, int(u * p + v * q + x * s + z * t + 0.5)))
+                     for u, v, x, z in zip(mid[a], mid[b], mid[c], mid[d]))
+    return bytes(out)
+
+
+def plain(w, h, rgba, k):
+    """Colour by bicubic, from the picture with colour carried into its clear pixels; alpha linear."""
+    colour = bleed(w, h, rgba)
+    out = bytearray(w * k * h * k * 4)
+    for c in range(3):
+        out[c::4] = enlarge(w, h, colour[c::4], k)
+    out[3::4] = enlarge(w, h, rgba[3::4], k, linear=True)
+    return bytes(out)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description="Make an HD texture pack from a texture dump.")
+    ap.add_argument("game", help="the game's folder (it holds textures\\dump)")
+    ap.add_argument("--upscaler", help="the upscaling program (realesrgan-ncnn-vulkan.exe)")
+    ap.add_argument("--model", default="realesrgan-x4plus")
+    ap.add_argument("--plain", action="store_true", help="plain bicubic for every picture; no upscaler")
+    a = ap.parse_args(argv)
+    tex = os.path.join(a.game, "textures")
+    dump, pack = os.path.join(tex, "dump"), os.path.join(tex, "pack")
+    if not os.path.isdir(dump):
+        print("no %s: set texture_dump = 1 in wrc.ini and play first" % dump)
+        return 2
+    if not a.plain and not a.upscaler:
+        print("give --upscaler=PROGRAM, or --plain")
+        return 2
+    os.makedirs(pack, exist_ok=True)
+    try:
+        with open(os.path.join(tex, "keep.txt"), encoding="utf-8") as f:
+            keep = {s.strip().lower() for s in f if s.strip() and not s.startswith("#")}
+    except FileNotFoundError:
+        keep = set()
+    todo = sorted(n for n in os.listdir(dump) if n.lower().endswith(".png") and not os.path.exists(os.path.join(pack, n)))
+    soft = [n for n in todo if a.plain or n[:-4].lower() in keep]
+    model = [n for n in todo if n not in set(soft)]
+    print("%d new pictures: %d for the upscaler, %d plain" % (len(todo), len(model), len(soft)), flush=True)
+    failed = 0
+    for i, n in enumerate(soft):
+        try:
+            w, h, px = read_png(os.path.join(dump, n))
+            write_png(os.path.join(pack, n), w * K, h * K, plain(w, h, px, K))
+        except (OSError, ValueError, zlib.error) as e:
+            failed += 1
+            print("%s: %s" % (n, e))
+        if (i + 1) % 25 == 0:
+            print("plain %d / %d" % (i + 1, len(soft)), flush=True)
+    if model:
+        work = tempfile.mkdtemp(prefix="hdpack-")
+        try:
+            src, dst = os.path.join(work, "in"), os.path.join(work, "out")
+            os.makedirs(src)
+            os.makedirs(dst)
+            info = {}
+            for n in model:
+                try:
+                    w, h, px = read_png(os.path.join(dump, n))
+                    pw, ph, padded, q, r = pad_wrap(w, h, bleed(w, h, px), PAD)
+                    opaque = bytearray(padded)
+                    opaque[3::4] = b"\xff" * (pw * ph)
+                    write_png(os.path.join(src, n), pw, ph, bytes(opaque))
+                    info[n] = (w, h, pw, ph, q, r, px[3::4])
+                except (OSError, ValueError, zlib.error) as e:
+                    failed += 1
+                    print("%s: %s" % (n, e))
+            cmd = shlex.split(a.upscaler, posix=False) if not os.path.isfile(a.upscaler) else [a.upscaler]
+            cmd = [c.strip('"') for c in cmd]
+            rc = subprocess.call(cmd + ["-i", src, "-o", dst, "-n", a.model, "-s", str(K)])
+            if rc:
+                print("the upscaler ended with %d" % rc)
+                return 1
+            for n, (w, h, pw, ph, q, r, alpha) in info.items():
+                try:
+                    W, H, px = read_png(os.path.join(dst, n))
+                    if (W, H) != (pw * K, ph * K):
+                        raise ValueError("the upscaler made %dx%d, not %dx%d" % (W, H, pw * K, ph * K))
+                    big = bytearray(crop(W, px, q * K, r * K, w * K, h * K))
+                    big[3::4] = enlarge(w, h, alpha, K, linear=True)
+                    write_png(os.path.join(pack, n), w * K, h * K, bytes(big))
+                except (OSError, ValueError, zlib.error) as e:
+                    failed += 1
+                    print("%s: %s" % (n, e))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    print("done: %d pictures in %s, %d failed" % (len([n for n in os.listdir(pack) if n.endswith(".png")]), pack, failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

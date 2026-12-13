@@ -57,6 +57,9 @@ both renderers. A painted 4x pack of 117 textures (a menus-to-race drive) showed
 screen, identical on both renderers. 398 MB at most; with `texture_memory = 64` it dropped and reloaded pictures
 without an error. Not tried: a pack made by an upscaling model, other rallies, 8x pictures.
 
+Phase 2, 2026-12-13: `tools/hdpack.py` makes the pack (wrapped borders, colour bleed, linear alpha, a keep list
+for faces and logos). Checked with a stand-in upscaler and in plain mode. Not run with a real model yet.
+
 ## 4. Hard points
 
 1. **A player's setup cannot dump by itself yet.** The textures appear only when the game draws them. Options:
