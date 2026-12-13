@@ -8,7 +8,9 @@ the new ones. The upscaler is run once over a folder: <upscaler> -i <in> -o <out
 
 What each picture goes through:
  - transparent pixels take their neighbours' colour, so the upscaler does not pull their hidden colour into edges;
- - a border wrapped round from the opposite side, cut off again afterwards, so tiling road and rock have no seams;
+ - a border, cut off again afterwards: from the opposite side in a direction the picture repeats, so tiles have
+   no seams; else the edge repeated, so the far side does not leak into it;
+ - the original's fine grain is added back (--grain), since the model removes it from gravel and rock;
  - alpha is enlarged separately, linearly, so it never passes its old values (the model never sees it).
 
 textures\\keep.txt lists hashes (one a line) that must not be redrawn by a model, such as faces and logos: they are
@@ -16,10 +18,11 @@ enlarged by plain bicubic resampling. --plain does that for every picture (no up
 
 Standard library only. The pack is made from the game's art: it stays on your PC.
 """
-import argparse, os, shlex, shutil, struct, subprocess, sys, tempfile, zlib
+import argparse, concurrent.futures, os, shlex, shutil, struct, subprocess, sys, tempfile, zlib
 
 K = 4           # the size factor (texpack.c accepts 2, 4, 8)
 PAD = 16        # wrapped border, in original pixels
+GRAIN = 0.7     # how much of the original's fine grain goes back over the model's picture
 BLEED = 8       # passes that carry colour into fully transparent pixels
 
 
@@ -108,13 +111,31 @@ def bleed(w, h, rgba):
     return bytes(px)
 
 
-def pad_wrap(w, h, rgba, p):
-    """The picture with a border of p pixels taken from its opposite sides."""
+def tiles(w, h, rgba):
+    """(across, down): does the picture repeat in that direction? Its two opposite edges must be about as alike as
+    neighbouring pixels are. A road with a verge on one side repeats down it but not across."""
+    def diff(a, b):
+        return sum(abs(x - y) for x, y in zip(a, b)) / max(1, len(a))
     rows = [rgba[y * w * 4:(y + 1) * w * 4] for y in range(h)]
-    q = min(p, w)
-    wide = [(r[-q * 4:] + r + r[:q * 4]) for r in rows]
-    r = min(p, h)
-    wide = wide[-r:] + wide + wide[:r]
+    cols = [b"".join(r[x * 4:x * 4 + 4] for r in rows) for x in range(w)]
+
+    def repeats(lines):
+        if len(lines) < 4:
+            return True
+        near = sum(diff(lines[i], lines[i + 1]) for i in range(len(lines) - 1)) / (len(lines) - 1)
+        return diff(lines[-1], lines[0]) <= 1.5 * near + 2
+    return repeats(cols), repeats(rows)
+
+
+def pad_edges(w, h, rgba, p, wrap):
+    """The picture with a border of p pixels: from the opposite side where it repeats, else the edge repeated."""
+    rows = [rgba[y * w * 4:(y + 1) * w * 4] for y in range(h)]
+    q, r = min(p, w), min(p, h)
+    if wrap[0]:
+        wide = [(x[-q * 4:] + x + x[:q * 4]) for x in rows]
+    else:
+        wide = [(x[:4] * q + x + x[-4:] * q) for x in rows]
+    wide = (wide[-r:] + wide + wide[:r]) if wrap[1] else (wide[:1] * r + wide + wide[-1:] * r)
     return w + 2 * q, h + 2 * r, b"".join(wide), q, r
 
 
@@ -122,8 +143,8 @@ def crop(w, rgba, x0, y0, cw, ch):
     return b"".join(rgba[((y0 + y) * w + x0) * 4:((y0 + y) * w + x0 + cw) * 4] for y in range(ch))
 
 
-def _weights(n, k, linear=False):
-    """For each of n*k output positions: 4 source indices (wrapped) and bicubic (Catmull-Rom) weights,
+def _weights(n, k, linear=False, wrap=True):
+    """For each of n*k output positions: 4 source indices (wrapped or held at the edge) and bicubic (Catmull-Rom) weights,
     or linear ones (never above or below the two sources: alpha)."""
     out = []
     for o in range(n * k):
@@ -134,15 +155,16 @@ def _weights(n, k, linear=False):
              ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t)
         if linear:
             w = (0.0, 1.0 - t, t, 0.0)
-        out.append(((i - 1) % n, i % n, (i + 1) % n, (i + 2) % n, w[0], w[1], w[2], w[3]))
+        at = [j % n if wrap else min(n - 1, max(0, j)) for j in (i - 1, i, i + 1, i + 2)]
+        out.append((at[0], at[1], at[2], at[3], w[0], w[1], w[2], w[3]))
     return out
 
 
-def enlarge(w, h, plane, k, linear=False):
-    """One channel (bytes, w*h) enlarged k times, edges wrapping."""
+def enlarge(w, h, plane, k, linear=False, wrap=(True, True)):
+    """One channel (bytes, w*h) enlarged k times."""
     if len(set(plane)) == 1:
         return bytes([plane[0]]) * (w * k * h * k)
-    wx, wy = _weights(w, k, linear), _weights(h, k, linear)
+    wx, wy = _weights(w, k, linear, wrap[0]), _weights(h, k, linear, wrap[1])
     mid = []
     for y in range(h):
         r = plane[y * w:(y + 1) * w]
@@ -157,11 +179,78 @@ def enlarge(w, h, plane, k, linear=False):
 def plain(w, h, rgba, k):
     """Colour by bicubic, from the picture with colour carried into its clear pixels; alpha linear."""
     colour = bleed(w, h, rgba)
+    wrap = tiles(w, h, colour)
     out = bytearray(w * k * h * k * 4)
     for c in range(3):
-        out[c::4] = enlarge(w, h, colour[c::4], k)
-    out[3::4] = enlarge(w, h, rgba[3::4], k, linear=True)
+        out[c::4] = enlarge(w, h, colour[c::4], k, wrap=wrap)
+    out[3::4] = enlarge(w, h, rgba[3::4], k, linear=True, wrap=wrap)
     return bytes(out)
+
+
+def detail(w, h, plane, wrap=(True, True)):
+    """A channel's fine grain: each pixel against the mean of its 3 x 3 neighbourhood, around 128."""
+    across = []
+    for y in range(h):
+        r = plane[y * w:(y + 1) * w]
+        left, right = (r[-1:], r[:1]) if wrap[0] else (r[:1], r[-1:])
+        across.append([a + b + c for a, b, c in zip(left + r[:-1], r, r[1:] + right)])
+    out = bytearray()
+    for y in range(h):
+        out += bytes(min(255, max(0, 128 + plane[y * w + x] - (a + b + c + 4) // 9))
+                     for x, (a, b, c) in enumerate(zip(across[(y - 1) % h if wrap[1] else max(0, y - 1)], across[y],
+                                                       across[(y + 1) % h if wrap[1] else min(h - 1, y + 1)])))
+    return bytes(out)
+
+
+def add_grain(w, h, big, rgba, k, strength, wrap=(True, True)):
+    """Upscaling models read fine grain (gravel, rock) as noise and remove it: put the original's back."""
+    if strength <= 0:
+        return
+    add = [int((v - 128) * strength) for v in range(256)]
+    for c in range(3):
+        d = enlarge(w, h, detail(w, h, rgba[c::4], wrap), k, wrap=wrap)
+        big[c::4] = bytes(min(255, max(0, v + add[g])) for v, g in zip(big[c::4], d))
+
+
+# the per-picture work, each in a worker process (module-level, so Windows can start them)
+def _do_plain(job):
+    src, dst = job
+    try:
+        w, h, px = read_png(src)
+        write_png(dst, w * K, h * K, plain(w, h, px, K))
+    except (OSError, ValueError, zlib.error) as e:
+        return str(e)
+
+
+def _do_before(job):
+    """The dumped picture, made ready for the upscaler; returns what is needed afterwards."""
+    src, dst = job
+    try:
+        w, h, px = read_png(src)
+        colour = bleed(w, h, px)
+        wrap = tiles(w, h, colour)
+        pw, ph, padded, q, r = pad_edges(w, h, colour, PAD, wrap)
+        opaque = bytearray(padded)
+        opaque[3::4] = b"\xff" * (pw * ph)
+        write_png(dst, pw, ph, bytes(opaque))
+        return None, (w, h, pw, ph, q, r, px[3::4], colour, wrap)
+    except (OSError, ValueError, zlib.error) as e:
+        return str(e), None
+
+
+def _do_after(job):
+    """The upscaled picture: the border cut off, the alpha put back."""
+    src, dst, grain, (w, h, pw, ph, q, r, alpha, colour, wrap) = job
+    try:
+        W, H, px = read_png(src)
+        if (W, H) != (pw * K, ph * K):
+            raise ValueError("the upscaler made %dx%d, not %dx%d" % (W, H, pw * K, ph * K))
+        big = bytearray(crop(W, px, q * K, r * K, w * K, h * K))
+        add_grain(w, h, big, colour, K, grain, wrap)
+        big[3::4] = enlarge(w, h, alpha, K, linear=True, wrap=wrap)
+        write_png(dst, w * K, h * K, bytes(big))
+    except (OSError, ValueError, zlib.error) as e:
+        return str(e)
 
 
 def main(argv):
@@ -169,8 +258,12 @@ def main(argv):
     ap.add_argument("game", help="the game's folder (it holds textures\\dump)")
     ap.add_argument("--upscaler", help="the upscaling program (realesrgan-ncnn-vulkan.exe)")
     ap.add_argument("--model", default="realesrgan-x4plus")
+    ap.add_argument("--grain", type=float, default=GRAIN, help="0 = the model's picture as it is (default %(default)s)")
     ap.add_argument("--plain", action="store_true", help="plain bicubic for every picture; no upscaler")
     a = ap.parse_args(argv)
+    if not 0 <= a.grain <= 3:
+        print("--grain takes 0 to 3")
+        return 2
     tex = os.path.join(a.game, "textures")
     dump, pack = os.path.join(tex, "dump"), os.path.join(tex, "pack")
     if not os.path.isdir(dump):
@@ -190,52 +283,42 @@ def main(argv):
     model = [n for n in todo if n not in set(soft)]
     print("%d new pictures: %d for the upscaler, %d plain" % (len(todo), len(model), len(soft)), flush=True)
     failed = 0
-    for i, n in enumerate(soft):
-        try:
-            w, h, px = read_png(os.path.join(dump, n))
-            write_png(os.path.join(pack, n), w * K, h * K, plain(w, h, px, K))
-        except (OSError, ValueError, zlib.error) as e:
-            failed += 1
-            print("%s: %s" % (n, e))
-        if (i + 1) % 25 == 0:
-            print("plain %d / %d" % (i + 1, len(soft)), flush=True)
-    if model:
-        work = tempfile.mkdtemp(prefix="hdpack-")
-        try:
-            src, dst = os.path.join(work, "in"), os.path.join(work, "out")
-            os.makedirs(src)
-            os.makedirs(dst)
-            info = {}
-            for n in model:
-                try:
-                    w, h, px = read_png(os.path.join(dump, n))
-                    pw, ph, padded, q, r = pad_wrap(w, h, bleed(w, h, px), PAD)
-                    opaque = bytearray(padded)
-                    opaque[3::4] = b"\xff" * (pw * ph)
-                    write_png(os.path.join(src, n), pw, ph, bytes(opaque))
-                    info[n] = (w, h, pw, ph, q, r, px[3::4])
-                except (OSError, ValueError, zlib.error) as e:
-                    failed += 1
-                    print("%s: %s" % (n, e))
-            cmd = shlex.split(a.upscaler, posix=False) if not os.path.isfile(a.upscaler) else [a.upscaler]
-            cmd = [c.strip('"') for c in cmd]
-            rc = subprocess.call(cmd + ["-i", src, "-o", dst, "-n", a.model, "-s", str(K)])
-            if rc:
-                print("the upscaler ended with %d" % rc)
-                return 1
-            for n, (w, h, pw, ph, q, r, alpha) in info.items():
-                try:
-                    W, H, px = read_png(os.path.join(dst, n))
-                    if (W, H) != (pw * K, ph * K):
-                        raise ValueError("the upscaler made %dx%d, not %dx%d" % (W, H, pw * K, ph * K))
-                    big = bytearray(crop(W, px, q * K, r * K, w * K, h * K))
-                    big[3::4] = enlarge(w, h, alpha, K, linear=True)
-                    write_png(os.path.join(pack, n), w * K, h * K, bytes(big))
-                except (OSError, ValueError, zlib.error) as e:
-                    failed += 1
-                    print("%s: %s" % (n, e))
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+
+    def report(label, names, results):
+        bad = 0
+        for i, (n, e) in enumerate(zip(names, results)):
+            if e:
+                bad += 1
+                print("%s: %s" % (n, e))
+            if (i + 1) % 100 == 0:
+                print("%s %d / %d" % (label, i + 1, len(names)), flush=True)
+        return bad
+
+    with concurrent.futures.ProcessPoolExecutor(max_workers=min(61, os.cpu_count() or 2)) as ex:
+        failed += report("plain", soft, ex.map(_do_plain, [(os.path.join(dump, n), os.path.join(pack, n)) for n in soft]))
+        if model:
+            work = tempfile.mkdtemp(prefix="hdpack-")
+            try:
+                src, dst = os.path.join(work, "in"), os.path.join(work, "out")
+                os.makedirs(src)
+                os.makedirs(dst)
+                info, errors = {}, []
+                for n, (e, got) in zip(model, ex.map(_do_before, [(os.path.join(dump, n), os.path.join(src, n)) for n in model])):
+                    errors.append(e)
+                    if got:
+                        info[n] = got
+                failed += report("prepared", model, errors)
+                cmd = shlex.split(a.upscaler, posix=False) if not os.path.isfile(a.upscaler) else [a.upscaler]
+                cmd = [c.strip('"') for c in cmd]
+                print("running the upscaler over %d pictures" % len(info), flush=True)
+                rc = subprocess.call(cmd + ["-i", src, "-o", dst, "-n", a.model, "-s", str(K)])
+                if rc:
+                    print("the upscaler ended with %d" % rc)
+                    return 1
+                done = list(info)
+                failed += report("finished", done, ex.map(_do_after, [(os.path.join(dst, n), os.path.join(pack, n), a.grain, info[n]) for n in done]))
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
     print("done: %d pictures in %s, %d failed" % (len([n for n in os.listdir(pack) if n.endswith(".png")]), pack, failed))
     return 1 if failed else 0
 

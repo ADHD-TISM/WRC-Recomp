@@ -82,6 +82,17 @@ settings go in `wrc.ini` in the game's folder.
 3. Start the game. `texture_pack = 1` (the default) draws your picture.
    `texture_memory` limits the memory for them (MB, default 1024).
 
+To make the larger pictures with a model, get
+[Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) (BSD 3-Clause; not part of
+this project) and run, with Python 3:
+
+```
+python -I wrcrecomp\tools\hdpack.py "<game folder>" --upscaler "<path>\realesrgan-ncnn-vulkan.exe"
+```
+
+It adds the original grain back, keeps tiles without seams, and leaves the pictures listed in `textures\keep.txt`
+(one hash a line) to a plain enlargement.
+
 The textures are the game's art: keep them on your own PC and do not share
 them. There is no ready-made pack.
 

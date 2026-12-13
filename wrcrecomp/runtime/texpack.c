@@ -25,7 +25,7 @@
 #define MAX_PACK 65536
 #define MAX_LOADED 400          /* each takes up to 7 images; gs_vk.c has 4096 */
 #define MAX_WAITING (256u << 20)     /* bytes of pictures read but not yet uploaded: the worker waits (Codex) */
-#define UPLOAD_PER_FRAME (8u << 20)   /* bytes: a stage's pictures arrive over a few frames, not in one long one */
+#define UPLOAD_PER_FRAME (2u << 20)   /* bytes: past this, no more this frame (so at most 1 large picture, not a long frame) */
 
 enum { P_IDLE, P_QUEUED, P_READY, P_LOADED, P_BAD };
 typedef struct {

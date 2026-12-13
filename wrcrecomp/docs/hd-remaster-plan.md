@@ -62,6 +62,13 @@ without an error. Not tried: a pack made by an upscaling model, other rallies, 8
 Phase 2, 2026-12-13: `tools/hdpack.py` makes the pack (wrapped borders, colour bleed, linear alpha, a keep list
 for faces and logos). Checked with a stand-in upscaler and in plain mode. Not run with a real model yet.
 
+Phase 2 with a real model, 2026-12-13 (Real-ESRGAN ncnn 20220424, `realesrgan-x4plus`, RX 7900 XTX): 1,350
+pictures in about 4 minutes, 858 MB, 0 failures. The model alone removed the grain of gravel and rock; the tool now
+adds the original's grain back (`--grain 0.7`). Treating every edge as tiling made a line on the road; edges are now
+judged per direction. At the start of a stage the gain in the picture is real but modest. Real time at 4x full
+screen: 1 to 2 late frames with the pack and no sound gaps (0 without it), after limiting uploads to one large
+picture a frame. 14 pictures with faces are listed to stay unredrawn (`textures\keep.txt`).
+
 ## 4. Hard points
 
 1. **A player's setup cannot dump by itself yet.** The textures appear only when the game draws them. Options:
