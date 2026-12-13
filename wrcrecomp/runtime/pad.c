@@ -234,11 +234,12 @@ static void gamepad_in(pad_in *p, const xi_state *x);
    behind it is not selected. Returns the buttons to add. */
 volatile u64 g_intro_read_frame, g_intro_reads;
 /* The movie has played once: intro_seen = 1 in wrc.ini, for skip_intro = after_first. A test run
-   (PAD_SCRIPT or WRC_SET) records nothing: it must not change the player's settings file. This run's
+   (PAD_SCRIPT) records nothing: it must not change the player's settings file. WRC_SET alone does not stop
+   it: RecompLauncher sets it in Big Picture (fullscreen=1). This run's
    g_cfg.intro_seen stays as loaded, so the first launch plays every showing of the movie. */
 static void intro_record(void) {
     static int recorded;
-    if (recorded || g_cfg.intro_seen || getenv("PAD_SCRIPT") || getenv("WRC_SET")) return;
+    if (recorded || g_cfg.intro_seen || getenv("PAD_SCRIPT")) return;
     recorded = 1;
     const char *k = "intro_seen", *v = "1";
     config_save(&k, &v, 1);

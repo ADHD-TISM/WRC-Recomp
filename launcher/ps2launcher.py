@@ -855,18 +855,11 @@ def ensure_sdl(P, accept, log):
     to XInput pads."""
     if os.name != "nt":
         return
-    failed = P.sdldir + ".failed"        # a failed download is tried again only after a day, not on every start
     try:
         if not sdl_current(P):
             if not accept:
                 log("gamepads: SDL3 is not downloaded (--accept-downloads not given): Xbox-style pads only")
                 return
-            try:
-                if time.time() - os.path.getmtime(failed) < 86400:
-                    log("gamepads: the SDL3 download failed less than a day ago: Xbox-style pads only for now")
-                    return
-            except OSError:
-                pass
             z = os.path.join(P.dl, SDL_NAME + ".zip")
             log("downloading SDL3 for gamepads (about 1.2 MB)")
             fetch(SDL_URL, z, log, SDL_SHA256, "SDL3")
@@ -877,7 +870,7 @@ def ensure_sdl(P, accept, log):
                 raise Fail("the SDL3 download has no %s" % SDL_DLL)
             _mark_tool(tmp, SDL_NAME)
             replace_dir(tmp, P.sdldir)
-            for f in (z, failed):         # SDL is installed now: a file held open (a virus scan) must not stop the copy
+            for f in (z,):   # SDL is installed now: a file held open (a virus scan) must not stop the copy
                 try:
                     os.remove(f)
                 except OSError:
@@ -889,13 +882,6 @@ def ensure_sdl(P, accept, log):
             log("gamepads: %s placed next to the game" % SDL_DLL)
     except (Fail, OSError) as e:
         log("gamepads: SDL3 could not be set up (%s): Xbox-style pads only" % e)
-        if not sdl_current(P):           # the download failed: wait a day before the next try
-            try:
-                os.makedirs(P.tools, exist_ok=True)
-                with open(failed, "w", encoding="utf-8") as f:
-                    f.write("%s\n" % e)
-            except OSError:
-                pass
 
 
 def compile_game(P, C, log, progress=None):
@@ -1005,10 +991,11 @@ def build_all(P, C, disc, log, progress=None):
 # ---------------------------------------------------------------- play
 
 def _rotate_logs(P):
-    """Keep the logs of the last 3 runs: <log>, <log>.1, <log>.2 (the newest first)."""
+    """Keep the logs of the last 10 runs: <log>, <log>.1 to <log>.9 (the newest first). The game's own rotation does
+    not run here: its output is redirected to <log>."""
     base = os.path.join(P.game, GAME["log"])
     stem, ext = os.path.splitext(base)
-    for n in (2, 1):
+    for n in range(9, 0, -1):
         older = "%s.%d%s" % (stem, n, ext)
         newer = base if n == 1 else "%s.%d%s" % (stem, n - 1, ext)
         try:
