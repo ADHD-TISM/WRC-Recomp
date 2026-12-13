@@ -69,6 +69,13 @@ judged per direction. At the start of a stage the gain in the picture is real bu
 screen: 1 to 2 late frames with the pack and no sound gaps (0 without it), after limiting uploads to one large
 picture a frame. 14 pictures with faces are listed to stay unredrawn (`textures\keep.txt`).
 
+Phase 3, 2026-12-13: 2D drawing keeps its shape at 16:9, 21:9 and 32:9 (`gs_gl.c` `squeeze_hud`, wrc.ini
+`hud_shape = keep | stretch`): it is squeezed to the middle, 4:3 wide. Full-width pieces (backgrounds, bars, fades)
+keep the full width. A texture pack's pictures are no longer held to the PS2 sample in menus and HUD. Checked at
+4:3, 16:9, 21:9 and 32:9 on the menus-to-race route and at 21:9 on a drive with the sun in view; 4:3 is identical
+to the release without a pack. Not done: moving HUD parts to the screen corners, redrawn fonts, results screens,
+replays, split screen.
+
 ## 4. Hard points
 
 1. **A player's setup cannot dump by itself yet.** The textures appear only when the game draws them. Options:

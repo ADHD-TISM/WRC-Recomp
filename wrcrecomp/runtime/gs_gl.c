@@ -1702,6 +1702,7 @@ static void gsgl_flush_(void) {
     int two = st.atst != 1 && st.afail != 0;
     B.pass0 = st.atst != 0 || !two; B.pass1 = two; B.afail = (int)st.afail;
     if (rep) {
+        B.u.snap = 0;   /* a texture pack's detail is the point: not held to the PS2 sample (menus and HUD at 1x) */
         /* The replacement is K times the original: the shader addresses it as a K times larger texture, so
            the size, the region and (texel coordinates) the vertices scale. Its own mip chain, chosen by
            screen derivatives (mmin 7), stands in for the game's. */
