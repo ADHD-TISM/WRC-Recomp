@@ -9,7 +9,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
-    .frame_limit = 1, .vsync = 1, .gamepad = 1, .deadzone = -1, .pad2 = 1, .rumble = 1,
+    .texture_pack = 1, .texture_memory = 1024, .frame_limit = 1, .vsync = 1, .gamepad = 1, .deadzone = -1, .pad2 = 1, .rumble = 1,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -138,6 +138,9 @@ static void set(const char *k, char *v, int line) {
                                   : !_stricmp(v, "sharp") ? FILTER_SHARP : !_stricmp(v, "fsr") ? FILTER_FSR : FILTER_SMOOTH;
     else if (!_stricmp(k, "layers_2d")) g_cfg.scaled_2d = !_stricmp(v, "scaled");
     else if (!_stricmp(k, "frame_limit")) g_cfg.frame_limit = as_bool(v);
+    else if (!_stricmp(k, "texture_dump")) g_cfg.texture_dump = as_bool(v);
+    else if (!_stricmp(k, "texture_pack")) g_cfg.texture_pack = as_bool(v);
+    else if (!_stricmp(k, "texture_memory")) number(v, 64, 8192, &g_cfg.texture_memory);
     else if (!_stricmp(k, "vsync")) g_cfg.vsync = as_bool(v);
     else if (!_stricmp(k, "renderer")) g_cfg.vulkan = !_stricmp(v, "vulkan");
     else if (!_stricmp(k, "volume")) { char e[32]; int n;   /* spu2.c reads SPU_VOLUME */

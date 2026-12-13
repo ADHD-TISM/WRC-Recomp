@@ -1,0 +1,90 @@
+# HD remaster: detailed plan
+
+Status 2026-12-13. Phases 0 and 1 are built (`runtime/texpack.c`); phases 2 to 7 are not. `hd-remaster-scope.md` is the short version.
+"Measured" figures come from this PC and this disc. "Estimate" figures are not measured.
+
+## 1. What we measured
+
+| Fact | Value | How |
+|------|-------|-----|
+| Different textures, menus + all of stage 1 | 173 (22 menus, 151 race), 29 MB as RGBA | temporary dump in the runtime, 14,000 frames, autopilot |
+| Their sizes | 256x256: 82; 128x128: 82; 64x64: 7; 2 larger | same |
+| Their format | 171 of 173 are 8-bit palette | same |
+| Game data | `DVD.BIN` is a list of 14,208 files in `DVD.DAT` (offset, size, hash) | read and checked: the files are contiguous |
+| Videos | 47 files, 2.2 GB of the 2.8 GB, 104,466 frames, 512x224 or 512x256 | file headers |
+| Bitmap files on the disc | 470 `BM` files (406 are 256x256) | file headers |
+| Textures readable straight from the disc | Not yet: 1 of 173 matched a `BM` file colour for colour | histogram match |
+
+Seen in the dump: road, snow, rock and sky tiles; sponsor boards; car liveries and interiors; spectators; faces of
+drivers; fonts; logos; the HUD's pace-note arrows.
+
+Estimate for the whole game: 1,500 to 2,500 different textures. The exact number needs a dump of every rally.
+
+## 2. Design
+
+```
+play or autopilot --> dump: <hash>.png  --> upscale on the player's PC --> pack folder
+                                                                            |
+game draws a texture --> hash --> pack has it? yes: use the large one; no: use the original
+```
+
+- **Hash** the decoded pixels and size. Palette changes then give different hashes, which is correct.
+- **Hook** one place: after `gs_decode_texture` (`gs.c`), in the texture cache of `gs_gl.c`. Both renderers use it.
+- **Pack** = a folder of PNG files named by hash, in the game folder. No pack means the game is unchanged.
+- **UVs** do not change: the game's coordinates are relative to the texture, so a 1024 image replaces a 256 one.
+- **Load** on a worker thread. Draw the original until the large one is ready. Give the cache a memory limit.
+- **Mipmaps** are needed, or distant road shimmers.
+
+## 3. Phases
+
+Each phase ends with a test that can fail. Effort is an estimate.
+
+| Phase | Work | Ends when | Effort |
+|-------|------|-----------|--------|
+| 0 | Dump as a setting: PNG, list with size, format, first frame | A stage drive writes each texture once | 1 to 2 days |
+| 1 | Replacement loader, mipmaps, memory limit, both renderers | A hand-painted test texture shows on the road; no pack = picture identical to today | 4 to 7 days |
+| 2 | Upscale tool: run a model over the dump, keep alpha and tile edges | Stage 1 looks clean in pictures; no seams on road tiles | 3 to 5 days |
+| 3 | HUD and fonts: redraw the fonts and arrows; keep the HUD's shape at 21:9 and 32:9 | Menus and HUD are sharp and not stretched | 4 to 8 days |
+| 4 | Coverage: autopilot drives every rally with the dump on; review the worst textures | The count stops growing | 2 to 3 days, mostly unattended |
+| 5 | Setup step for players: dump, upscale, install | A clean install makes its own pack | 3 to 5 days |
+| 6 | Videos: decode with the game's own IPU code, upscale once, play the new file | 1 video plays in time with its sound | 1 to 2 weeks |
+| 7 | Anti-aliasing and sharper distance filtering | Pictures, and frame time within 16.7 ms | 3 to 5 days |
+
+Phases 0 to 3 give a visible HD game. Total for 0 to 5: about 3 to 5 weeks.
+
+Phases 0 and 1, checked 2026-12-13: with no pack, 17 of 17 reference pictures are identical to the release on
+both renderers. A painted 4x pack of 117 textures (a menus-to-race drive) showed on road, car, signs and loading
+screen, identical on both renderers. 398 MB at most; with `texture_memory = 64` it dropped and reloaded pictures
+without an error. Not tried: a pack made by an upscaling model, other rallies, 8x pictures.
+
+## 4. Hard points
+
+1. **A player's setup cannot dump by itself yet.** The textures appear only when the game draws them. Options:
+   - the autopilot drives every rally during setup (unattended; hours; estimate);
+   - the game dumps while the player plays and upscales between sessions;
+   - we decode the disc's own formats (7,468 files of one unknown type are the likely holders). Best result,
+     unknown work: budget 1 to 2 weeks to find out.
+2. **Faces and logos.** An upscaling model invents detail. Drivers are real people, and sponsor names must stay
+   correct. Use plain resampling or hand work for these; use the model for road, rock, snow and sky.
+3. **Tiles.** The model must see each tile wrapped round its edges, or seams appear.
+4. **The upscaling tool.** A candidate is Real-ESRGAN (Vulkan build, runs on AMD, NVIDIA and Intel). Its licence and
+   download size need a check before we depend on it.
+5. **Videos.** 104,466 frames. Estimate: several hours per player to upscale, several GB of disk. Offer it as a
+   separate, optional step.
+6. **HUD.** The code already tells flat 2D shapes from 3D (`gs_gl.c` `flat_rects`). Full-screen effects are flat
+   too and must not be squeezed.
+
+## 5. Legal
+
+Upscaled textures and videos are the game's art. The project ships tools only; each player's PC makes its own pack
+from their own disc. We publish no pack and no screenshots of extracted textures as files.
+
+## 6. Not in this plan
+
+New car or stage models, new lighting, and new shadows. Those are a remake; see `hd-remaster-scope.md` steps 7 to 9.
+
+## 7. Owner decisions
+
+1. **Look:** faithful (the same art, sharper), or a new art style?
+2. **First release:** phases 0 to 3, or wait for phase 5 so players get it without extra work?
+3. **Videos:** in or out?

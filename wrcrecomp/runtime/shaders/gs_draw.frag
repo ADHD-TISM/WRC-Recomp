@@ -57,7 +57,7 @@ int wrapc(int c, int m, int mn, int mx, int sz) {
 }
 vec4 fetchl(int l, ivec2 c) {
   ivec2 sz = max(ivec2(u_tsize) >> l, ivec2(1));
-  ivec4 rg = (l == 0 || u_wrap.x == 3) ? u_region : (u_region >> l);
+  ivec4 rg = (l == 0 || (u_wrap.x == 3 && u_mmin != 7)) ? u_region : (u_region >> l);
   c.x = wrapc(c.x, u_wrap.x, rg.x, rg.y, sz.x);
   c.y = wrapc(c.y, u_wrap.y, rg.z, rg.w, sz.y);
   vec4 t;
@@ -87,16 +87,18 @@ void main() {
   vec4 col = floor(v_col);
   if (u_tme == 1) {
     vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;
+    vec2 tdx = dFdx(uv), tdy = dFdy(uv);
     if (u_snap > 1) {
       ivec2 k = ivec2(gl_FragCoord.xy) % u_snap; vec2 d = dFdx(uv) * float(k.x) + dFdy(uv) * float(k.y);
       uv -= d;
       if (u_tmap.x > 1.0) g_sub = ivec2(floor(d * u_tmap.xy + 0.001));
     }
     vec4 t;
-    float lod = u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;
+    float lod = u_mmin == 7 ? log2(max(max(length(tdx), length(tdy)), 1e-6))
+      : u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;
     if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);
     else {
-      bool inlin = u_mmin == 4 || u_mmin == 5, between = u_mmin == 3 || u_mmin == 5;
+      bool inlin = u_mmin == 4 || u_mmin == 5 || u_mmin == 7, between = u_mmin == 3 || u_mmin == 5 || u_mmin == 7;
       lod = min(lod, float(u_mxl));
       if (between) {
         int l0 = int(floor(lod)); int l1 = min(l0 + 1, u_mxl); float f = lod - floor(lod);

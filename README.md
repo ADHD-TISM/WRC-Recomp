@@ -65,6 +65,22 @@ save keeps locked, and long play on other PCs and GPUs.
 Known: the intro movie's sound can glitch briefly; moving or resizing the
 window in the first seconds can cause short sound gaps.
 
+## HD textures (experimental)
+
+The game can save its textures and draw larger ones in their place. Both
+settings go in `wrc.ini` in the game's folder.
+
+1. Set `texture_dump = 1` and play. Every different texture the game draws is
+   written once to `textures\dump`. Some look upside down; that is how the game
+   keeps them.
+2. Make a larger copy of a picture, 2, 4 or 8 times the width and height, and
+   put it in `textures\pack` under the same file name. Keep its transparency.
+3. Start the game. `texture_pack = 1` (the default) draws your picture.
+   `texture_memory` limits the memory for them (MB, default 1024).
+
+The textures are the game's art: keep them on your own PC and do not share
+them. There is no ready-made pack.
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
