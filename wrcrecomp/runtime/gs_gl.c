@@ -394,6 +394,7 @@ static const char *fs_src =
     "  c.y = wrapc(c.y, u_wrap.y, rg.z, rg.w, sz.y);\n"
     "  vec4 t;\n"
     "  if (l == 0) t = texelFetch(u_tex, clamp(ivec2(vec2(c) * u_tmap.xy + u_tmap.zw) + g_sub, ivec2(0), textureSize(u_tex, 0) - 1), 0);\n"
+    "  else if (u_mmin == 7) t = texelFetch(u_tex, c, l);\n"   /* a texture pack: the levels are in one image */
     "  else if (l == 1) t = texelFetch(u_mip1, c, 0); else if (l == 2) t = texelFetch(u_mip2, c, 0);\n"
     "  else if (l == 3) t = texelFetch(u_mip3, c, 0); else if (l == 4) t = texelFetch(u_mip4, c, 0);\n"
     "  else if (l == 5) t = texelFetch(u_mip5, c, 0); else t = texelFetch(u_mip6, c, 0);\n"
@@ -1139,6 +1140,18 @@ static dtex gl_dev_tex_new(int w, int h, int fmt) {
     return new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
 }
 static void gl_dev_tex_free(dtex t) { if (!t) return; fbo_forget(t); cglDeleteTextures(1, &t); }
+static dtex gl_dev_tex_new_mips(int w, int h, int levels) {
+    GLuint t = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);   /* bound */
+    for (int l = 1; l < levels; l++) glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w >> l, h >> l, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, levels - 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);   /* texelFetch of a level wants them all */
+    return t;
+}
+static void gl_dev_tex_upload_level(dtex t, int level, int w, int h, const u32 *pix) {
+    cglBindTexture(GL_TEXTURE_2D, t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+}
 static void gl_dev_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) {
     cglBindTexture(GL_TEXTURE_2D, t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -1344,6 +1357,9 @@ int vkd_init(void); void vkd_end_frame(void);
 void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect);
 dtex dev_tex_new(int w, int h, int f) { return g_vkdev ? vkd_tex_new(w, h, f) : gl_dev_tex_new(w, h, f); }
 void dev_tex_free(dtex t) { if (g_vkdev) vkd_tex_free(t); else gl_dev_tex_free(t); }
+dtex vkd_tex_new_mips(int, int, int); void vkd_tex_upload_level(dtex, int, int, int, const u32 *);
+dtex dev_tex_new_mips(int w, int h, int levels) { return g_vkdev ? vkd_tex_new_mips(w, h, levels) : gl_dev_tex_new_mips(w, h, levels); }
+void dev_tex_upload_level(dtex t, int l, int w, int h, const u32 *p) { if (g_vkdev) vkd_tex_upload_level(t, l, w, h, p); else gl_dev_tex_upload_level(t, l, w, h, p); }
 void dev_tex_upload(dtex t, int x, int y, int w, int h, const u32 *p) { if (g_vkdev) vkd_tex_upload(t, x, y, w, h, p); else gl_dev_tex_upload(t, x, y, w, h, p); }
 void dev_clear_color(dtex t, float r, float g, float b, float a) { if (g_vkdev) vkd_clear_color(t, r, g, b, a); else gl_dev_clear_color(t, r, g, b, a); }
 void dev_clear_depth(dtex c, dtex z, float v) { if (g_vkdev) vkd_clear_depth(c, z, v); else gl_dev_clear_depth(c, z, v); }
@@ -1707,8 +1723,7 @@ static void gsgl_flush_(void) {
            the size, the region and (texel coordinates) the vertices scale. Its own mip chain, chosen by
            screen derivatives (mmin 7), stands in for the game's. */
         int K = rep->K;
-        B.tex[0] = rep->lv[0];
-        for (int k = 1; k < rep->levels; k++) B.tex[k] = rep->lv[k];
+        for (int k = 0; k < rep->levels; k++) B.tex[k] = rep->tex;   /* one image; the shader picks its mip level */
         B.u.mxl = rep->levels - 1; B.u.mmin = 7;
         B.u.tsize[0] *= (float)K; B.u.tsize[1] *= (float)K;
         for (int a = 0; a < 2; a++) {

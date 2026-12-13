@@ -81,11 +81,15 @@ pictures shown more than 20 ms late: 3, 2, 3 with the pack; 3, 5, 4 without. Sou
 all 6. At the start of a stage: 6, 5, 7 late pictures against 1, 1, 2: each 1024 x 1024 picture costs about 2.4 ms
 to set up (7 Vulkan images, each its own allocation). The exit report's "frames over 17 ms" is not a measure here:
 once one stall fills the frame queue, the emulator thread waits for the graphics thread to free a frame slot and counts that wait. One image with
-mip levels per picture would cut the stage-start cost; not done.
+mip levels per picture would cut the stage-start cost.
+
+Done since: each pack picture is one image with mip levels. 3 more runs each (21:9 4x): late pictures at a stage
+start 4, 4, 4 with the pack (before 6, 5, 7) against 2, 1, 1 without. Two of 3 pack runs had no late frame and no
+sound gap; the third ran while the PC was busier (281 late frames, 2 sound gaps).
 
 Results screen, replays (2026-12-13, 16:9, 21:9, 32:9) and split screen (21:9, 16:9, 32:9) look right. The 3D car
-in the menus looks stretched at wide widths; the game sets 4/3 on one camera path whatever its widescreen option
-says (`widescreen-plan.md`), which is the likely cause. Not fixed.
+in the menus is a video, not a 3D model, and was stretched; menus and videos are now shown at 4:3 with bars, and
+3D scenes wide.
 
 ## 4. Hard points
 

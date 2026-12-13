@@ -2,8 +2,8 @@
 #include "gsdev.h"
 typedef struct {
     int K;                  /* the replacement is K times the original in both axes (2, 4 or 8) */
-    int levels;             /* lv[0] .. lv[levels - 1]: the picture and its mip chain */
-    dtex lv[7];
+    int levels;             /* mip levels of tex, the picture included */
+    dtex tex;
 } texrep;
 int texpack_active(void);   /* texture_dump or a pack: decoded textures need their hash */
 u64 texpack_hash(const u32 *pix, u32 w, u32 h);

@@ -23,7 +23,7 @@
 #define DUMP_DIR "textures\\dump"
 #define PACK_DIR "textures\\pack"
 #define MAX_PACK 65536
-#define MAX_LOADED 400          /* each takes up to 7 images; gs_vk.c has 4096 */
+#define MAX_LOADED 1500         /* one image each; gs_vk.c has 4096 for everything */
 #define MAX_WAITING (256u << 20)     /* bytes of pictures read but not yet uploaded: the worker waits (Codex) */
 #define UPLOAD_PER_FRAME (2u << 20)   /* bytes: past this, no more this frame (so at most 1 large picture, not a long frame) */
 
@@ -216,18 +216,16 @@ void texpack_dump(u64 hash, const u32 *pix, u32 w, u32 h) {
 }
 
 static void unload(item *it) {
-    for (int i = 0; i < 7; i++) if (it->rep.lv[i]) { dev_tex_free(it->rep.lv[i]); it->rep.lv[i] = 0; }
+    if (it->rep.tex) { dev_tex_free(it->rep.tex); it->rep.tex = 0; }
     n_loaded--; loaded_bytes -= it->bytes;
     InterlockedExchange(&it->state, P_IDLE);
 }
 static void drop_pixels(item *it) { for (int i = 0; i < 7; i++) { free(it->pix[i]); it->pix[i] = NULL; } }
 
 static int upload(item *it) {
-    for (int i = 0; i < it->levels; i++) {
-        it->rep.lv[i] = dev_tex_new(it->w >> i, it->h >> i, DF_RGBA8);
-        if (!it->rep.lv[i]) { while (i--) { dev_tex_free(it->rep.lv[i]); it->rep.lv[i] = 0; } return 0; }
-        dev_tex_upload(it->rep.lv[i], 0, 0, it->w >> i, it->h >> i, it->pix[i]);
-    }
+    it->rep.tex = dev_tex_new_mips(it->w, it->h, it->levels);
+    if (!it->rep.tex) return 0;
+    for (int i = 0; i < it->levels; i++) dev_tex_upload_level(it->rep.tex, i, it->w >> i, it->h >> i, it->pix[i]);
     it->rep.levels = it->levels;
     n_loaded++; loaded_bytes += it->bytes; uploaded_this_frame += it->bytes; n_uploads++;
     if (loaded_bytes > peak_bytes) peak_bytes = loaded_bytes;

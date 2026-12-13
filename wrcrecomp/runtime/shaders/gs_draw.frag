@@ -62,6 +62,7 @@ vec4 fetchl(int l, ivec2 c) {
   c.y = wrapc(c.y, u_wrap.y, rg.z, rg.w, sz.y);
   vec4 t;
   if (l == 0) t = texelFetch(u_tex, clamp(ivec2(vec2(c) * u_tmap.xy + u_tmap.zw) + g_sub, ivec2(0), textureSize(u_tex, 0) - 1), 0);
+  else if (u_mmin == 7) t = texelFetch(u_tex, c, l);
   else if (l == 1) t = texelFetch(u_mip1, c, 0); else if (l == 2) t = texelFetch(u_mip2, c, 0);
   else if (l == 3) t = texelFetch(u_mip3, c, 0); else if (l == 4) t = texelFetch(u_mip4, c, 0);
   else if (l == 5) t = texelFetch(u_mip5, c, 0); else t = texelFetch(u_mip6, c, 0);

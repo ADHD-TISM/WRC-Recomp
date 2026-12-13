@@ -7,7 +7,7 @@ extern const uint32_t spv_area_frag[792];
 extern const uint32_t spv_fsr_easu_frag[9939];
 extern const uint32_t spv_fsr_rcas_frag[4416];
 extern const uint32_t spv_fxaa_frag[2505];
-extern const uint32_t spv_gs_draw_frag[6415];
+extern const uint32_t spv_gs_draw_frag[6500];
 extern const uint32_t spv_gs_draw_vert[779];
 extern const uint32_t spv_gs_resolve_frag[550];
 extern const uint32_t spv_menu_frag[138];

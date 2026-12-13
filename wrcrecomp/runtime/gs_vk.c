@@ -484,7 +484,7 @@ static void barrier_to(dtex t, VkImageLayout to) {
     VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT,
         .dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT, .oldLayout = m->layout, .newLayout = to,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = m->img,
-        .subresourceRange = { vasp(m->fmt), 0, 1, 0, 1 } };
+        .subresourceRange = { vasp(m->fmt), 0, VK_REMAINING_MIP_LEVELS, 0, 1 } };
     vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b); n_barriers++;
     m->layout = to;
 }
@@ -497,14 +497,14 @@ static u8 *stage_alloc(u32 bytes, VkBuffer *buf, u32 *off) {
     return s->smap + *off;
 }
 
-dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain();
+static dtex tex_new(int w, int h, int fmt, int levels) {
     int k; for (k = 0; k < NIMG && img[k].used; k++) {}
     if (k == NIMG) { LOG("vk: out of image slots\n"); return 0; }
     vimg *m = &img[k];
     VkImageUsageFlags use = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
         (fmt == DF_D32F ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = vfmt(fmt),
-        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = (uint32_t)levels, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
         .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
     if (vkCreateImage(vkc.dev, &ii, NULL, &m->img) != VK_SUCCESS) { LOG("vk: cannot make a %dx%d image\n", w, h); return 0; }
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, m->img, &mr);
@@ -519,7 +519,7 @@ dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain();
     }
     vkBindImageMemory(vkc.dev, m->img, m->mem, 0);
     VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = m->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format,
-        .subresourceRange = { vasp(fmt), 0, 1, 0, 1 } };
+        .subresourceRange = { vasp(fmt), 0, (uint32_t)levels, 0, 1 } };
     vkCreateImageView(vkc.dev, &vi, NULL, &m->view);
     m->w = w; m->h = h; m->fmt = fmt; m->used = 1; m->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (fmt != DF_D32F && tex_array) {
@@ -531,6 +531,8 @@ dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain();
     }
     return (dtex)(k + 1);
 }
+dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain(); return tex_new(w, h, fmt, 1); }
+dtex vkd_tex_new_mips(int w, int h, int levels) { vkq_drain(); return tex_new(w, h, DF_RGBA8, levels); }
 void vkd_tex_free(dtex t) { vkq_drain();
     vimg *m = IM(t); if (!m) return;
     if (pass_on && (pass_c == t || pass_z == t)) end_pass();
@@ -550,6 +552,14 @@ void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) { vkq_dr
     VkBufferImageCopy bc = { .bufferOffset = off, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageOffset = { x, y, 0 }, .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
     if (!IM(t)) return;
     vkCmdCopyBufferToImage(xfer(), b, IM(t)->img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+}
+void vkd_tex_upload_level(dtex t, int level, int w, int h, const u32 *pix) { vkq_drain();
+    VkBuffer b; u32 off; u8 *p = stage_alloc((u32)w * h * 4, &b, &off); if (!p) return;
+    memcpy(p, pix, (size_t)w * h * 4);
+    end_pass(); barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);   /* all levels */
+    VkBufferImageCopy bc = { .bufferOffset = off, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 0, 1 }, .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
+    if (!IM(t)) return;
+    vkCmdCopyBufferToImage(xfer(), b, IM(t)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
 }
 int vkd_max_dim(void) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr); return (int)pr.limits.maxImageDimension2D; }
 void vkd_clear_color(dtex t, float r, float g, float b, float a) { vkq_drain();
