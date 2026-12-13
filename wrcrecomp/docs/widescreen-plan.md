@@ -31,12 +31,12 @@ Addresses are for SLUS-20419.
 | Set a camera's aspect | `fn_001609b0(camera, f12 = aspect)` |
 | Set aspect and field of view | `fn_001608a0(camera, f12 = aspect, f13 = degrees)` |
 | The camera's aspect | camera + 0x3d4 (field of view at + 0x3e0) |
-| "Is widescreen on" | `fn_00139850(settings)` returns settings + 0x28 |
+| "Is widescreen on" | `fn_00139850(settings)` returns the word at settings + 0x28 |
 | The race view's aspect | copied from object + 0xc68 (`fn_00121560`); global 0x22df54 |
 
 The game picks 4/3 (`0x3faaaaab`) or 16/9 (`0x3fe38e39`) from the widescreen setting and gives it to the two
-setters. In a race run the calls came from `0x001b2a04`, `0x00121734`, `0x00121780` and `0x0012d8f0`; other
-callers of the setters exist and were not reached. `fn_001217c0` sets 4/3 whatever the option says.
+setters. In a race run the calls returned to `0x001b2a04`, `0x00121734`, `0x00121780` and `0x0012d8f0`; other
+callers of the setters exist and were not reached. One path in `fn_00121560` (call at `0x001217b8`) sets 4/3 whatever the option says.
 
 Probe (temporary edit of the generated code, not committed): with 16/9 replaced by 43/18 in both setters, the
 race view is wider at both sides and the vertical view is unchanged. One frame of the first stage shows
