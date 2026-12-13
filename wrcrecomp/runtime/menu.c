@@ -38,10 +38,10 @@ static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
 enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_2D, IT_SKIP,
-       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_PAD2, IT_REMAP, IT_EXIT, IT_N };
+       IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_PAD2, IT_REMAP, IT_ABOUT, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
     "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Menus and HUD", "Skip intro movie",
-    "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Player 2 pad", "Remap controller", "Exit game",
+    "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Player 2 pad", "Remap controller", "About", "Exit game",
 };
 
 /* the remap page: Back, Reset, then one row per PS2 control in two columns */
@@ -49,6 +49,28 @@ enum { RM_BACK, RM_RESET, RM_FIRST, RM_N = RM_FIRST + CFG_NKEYS, RM_ROWS = (RM_N
 int pad_capture(void);
 static int page, sel2, capture, map_dirty;   /* capture: 1 wait for release, 2 wait for a press */
 static DWORD capture_t;
+/* the About page (page 2): the version, the licences and the notices */
+static const char *const about[] = {
+    "WRC: World Rally Championship, static recompilation",
+    "",
+    "This program: MIT licence, (c) 2026 ADHD-TISM.",
+    "No game data is included. The game belongs to its owners.",
+    "",
+    "Third-party code:",
+    "AMD FidelityFX Super Resolution 1.0, MIT, (c) 2021 AMD",
+    "Vulkan headers, Apache-2.0 or MIT, (c) 2015-2026 The Khronos Group",
+    "",
+    "Full licence texts: THIRD_PARTY_LICENSES.txt, with the game's files.",
+};
+/* version.txt in the game folder (the launcher writes it); "development build" without one */
+const char *app_version(void) {
+    static char v[32];
+    if (v[0]) return v;
+    FILE *f = fopen("version.txt", "r");
+    if (f) { if (!fgets(v, sizeof v, f)) v[0] = 0; fclose(f); v[strcspn(v, "\r\n")] = 0; }
+    if (!v[0]) snprintf(v, sizeof v, "development build");
+    return v;
+}
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
@@ -159,6 +181,13 @@ static void snapshot(void) {
     if (!same) touched();   /* the presenting thread draws and uploads it again */
 }
 
+/* debug: MENU_DUMP=<file.ppm> saves the remap and About pages each time they are drawn */
+static void menu_dump(const u32 *pix, int w, int h) {
+    static int init; static const char *d; if (!init) { init = 1; d = getenv("MENU_DUMP"); }
+    FILE *f = d ? fopen(d, "wb") : 0;
+    if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); for (int k = 0; k < w * h; k++) { u8 rgb[3] = { (u8)pix[k], (u8)(pix[k] >> 8), (u8)(pix[k] >> 16) }; fwrite(rgb, 1, 3, f); } fclose(f); }
+}
+
 /* pix: MW x menu_h() pixels, top row first, RGBA in memory order (alpha set) */
 void menu_render(u32 *pix) {
     static HDC mdc; static HBITMAP bmp; static u32 *bits; static HFONT f_big, f_norm, f_bold, f_small;
@@ -194,7 +223,27 @@ void menu_render(u32 *pix) {
     SetBkMode(mdc, TRANSPARENT);
     SelectObject(mdc, f_big); SetTextColor(mdc, RGB(255, 255, 255));
     RECT t = { 32, 24, w - 32, 80 };
-    DrawTextA(mdc, sn.page ? "Remap controller" : "Paused", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextA(mdc, sn.page == 1 ? "Remap controller" : sn.page == 2 ? "About" : "Paused", -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    if (sn.page == 2) {
+        SelectObject(mdc, f_small); SetTextColor(mdc, RGB(235, 235, 235));
+        char ver[64]; snprintf(ver, sizeof ver, "Version: %s", app_version());
+        for (int i = -1; i < (int)(sizeof about / sizeof about[0]); i++) {
+            int y = 96 + (i + 1) * 36;
+            RECT r = { 32, y, w - 32, y + 32 };
+            DrawTextA(mdc, i < 0 ? ver : about[i], -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        }
+        SetTextColor(mdc, RGB(150, 155, 165));
+        RECT fr = { 32, h - 56, w - 32, h - 16 };
+        DrawTextA(mdc, "Enter/A or Esc/B: back", -1, &fr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DeleteObject(bg); DeleteObject(hi);
+        GdiFlush();
+        for (int k = 0; k < w * h; k++) {
+            u32 c = bits[k];
+            pix[k] = ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | (232u << 24);
+        }
+        menu_dump(pix, w, h);
+        return;
+    }
     if (sn.page) {   /* two columns: PS2 control on the left of each, its Xbox input on the right */
         int cw = (w - 40) / 2;
         for (int i = 0; i < RM_N; i++) {
@@ -219,11 +268,7 @@ void menu_render(u32 *pix) {
             u32 c = bits[k];
             pix[k] = ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | (232u << 24);
         }
-        {   /* debug: MENU_DUMP=<file.ppm> saves the remap page each time it is drawn */
-            static int init; static const char *d; if (!init) { init = 1; d = getenv("MENU_DUMP"); }
-            FILE *f = d ? fopen(d, "wb") : 0;
-            if (f) { fprintf(f, "P6\n%d %d\n255\n", w, h); for (int k = 0; k < w * h; k++) { u8 rgb[3] = { (u8)pix[k], (u8)(pix[k] >> 8), (u8)(pix[k] >> 16) }; fwrite(rgb, 1, 3, f); } fclose(f); }
-        }
+        menu_dump(pix, w, h);
         return;
     }
     for (int i = 0; i < IT_N; i++) {
@@ -411,8 +456,12 @@ static void run_menu(void) {
             pad_prev = pad_prev == 0xffff ? 0xffff : pad_menu_buttons();
             n = 0;
         } else n += pad_actions(act + n, 24 - n);
+        if (page == 2) {
+            for (int k = 0; k < n; k++) if (act[k] == A_OK || act[k] == A_BACK) { page = 0; break; }
+            n = 0;
+        }
         if (page) {
-            for (int k = 0; k < n && !capture; k++) if (remap_action(act[k])) { page = 0; break; }
+            for (int k = 0; k < n && !capture && page == 1; k++) if (remap_action(act[k])) { page = 0; break; }
             n = 0;
         }
         for (int k = 0; k < n && !done; k++) {
@@ -424,6 +473,7 @@ static void run_menu(void) {
             case A_OK:
                 if (sel == IT_RESUME) done = 1;
                 else if (sel == IT_REMAP) { page = 1; sel2 = RM_FIRST; }
+                else if (sel == IT_ABOUT) { page = 2; n = 0; }
                 else if (sel == IT_EXIT) {
                     /* a failed save is shown first; a second press after that exits anyway (Codex) */
                     if (exit_armed) {

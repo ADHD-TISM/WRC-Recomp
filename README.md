@@ -132,3 +132,6 @@ with or endorsed by them.
 The FSR 1 picture filter is AMD FidelityFX Super Resolution 1.0 (MIT licence,
 `wrcrecomp/runtime/fsr/`). The Vulkan headers in `wrcrecomp/runtime/vulkan/`
 are from Khronos (Apache-2.0 or MIT).
+
+This project's own code is under the MIT licence (`LICENSE`). Third-party
+licence texts are in `wrcrecomp/THIRD_PARTY_LICENSES.txt`.

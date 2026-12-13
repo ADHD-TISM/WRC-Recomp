@@ -825,10 +825,22 @@ def compile_resources(P, env):
     return out
 
 
+def write_about(P, C):
+    """What the game's About page reads, in the game folder: version.txt and the third-party licences."""
+    os.makedirs(P.game, exist_ok=True)
+    tag = C.get("tag")
+    with open(os.path.join(P.game, "version.txt"), "w", encoding="ascii", newline="\n") as f:
+        f.write((tag if tag and tag != "local" else "local copy") + "\n")
+    lic = os.path.join(P.project, "THIRD_PARTY_LICENSES.txt")
+    if os.path.isfile(lic):
+        shutil.copyfile(lic, os.path.join(P.game, "THIRD_PARTY_LICENSES.txt"))
+
+
 def compile_game(P, C, log, progress=None):
     if not toolchain_ok(P):
         raise Fail("the build tools are not downloaded yet (download)")
     if built_ok(P, C):
+        write_about(P, C)      # a new release with unchanged sources builds nothing but has a new version
         log("game is up to date")
         return
     bk = build_key(P)
@@ -915,6 +927,7 @@ def compile_game(P, C, log, progress=None):
     os.replace(elf + ".new", elf)
     C.set("build_watch", source_watches(src))      # before build_key: play trusts it for this build
     C.set("build_key", bk)
+    write_about(P, C)
     log("game built: %s" % P.exe)
 
 
@@ -1151,6 +1164,7 @@ def prepare(P, C, accept, log):
         say(0.2, "Getting project version %s" % release_tag())
         install_project(P, C, log, want=release_tag())
     if generated_ok(P, C, disc) and built_ok(P, C):
+        write_about(P, C)      # this path never reaches compile_game (Codex)
         say(1, "Already built")
         return 0
     say(0.25, "Translating the game's code from your disc")

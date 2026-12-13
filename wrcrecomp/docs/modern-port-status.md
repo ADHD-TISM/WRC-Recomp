@@ -29,7 +29,7 @@ have not been run.
 | 15 | Logging and crashes | Partial | 10 logs (`wrc.log`, `wrc_prev.log`, `wrc_2.log` to `wrc_9.log`); minidump and crash dialog | Log levels; "Open log folder" and "Copy log"; user names stripped |
 | 16 | Regression tests | Partial | `--turbo`, `PAD_SCRIPT`, autopilot, 17-shot reference route, `VU_CHECK` | A replay per level or mode; a frame-time gate |
 | 17 | Config versioning | Partial | Version line, a backup before adding it, numbers clamped, unknown keys logged, saved atomically | A save from the game's menu checked by hand; a config of each release loaded |
-| 18 | Licences | Partial | `THIRD_PARTY_NOTICES.txt` in the release zip | A project `LICENSE` file; an About page |
+| 18 | Licences | Done | MIT `LICENSE`; `wrcrecomp/THIRD_PARTY_LICENSES.txt`; an About page in the menu (version, licences); `THIRD_PARTY_NOTICES.txt` (Python) in the release zip | Not seen by hand |
 
 ## P1 and P2
 
@@ -38,7 +38,7 @@ have not been run.
 | 6 | Anti-aliasing | Partial | Supersampling through 3D resolution | FXAA, SMAA, MSAA |
 | 12 | Audio | Partial | Master volume | Music and effects volumes; device picker |
 | 13 | Quality-of-life | Partial | Clean Exit | A screenshot key |
-| 19 | Packaging and updates | Partial | Release zip with its own Python, RecompLauncher manifest and catalog entry, settings and saves kept across updates | A version in the window title and About page |
+| 19 | Packaging and updates | Partial | Release zip with its own Python, RecompLauncher manifest and catalog entry, settings and saves kept across updates | A version in the window title |
 | 20 | Linux and Steam Deck | None | Setup is not hidden on Linux (Proton); not tried | A tested Linux or Proton run |
 | 29 | Platform integration | None | — | Achievements |
 | 7, 8, 21–28 | ReShade, RT, latency, patch database, textures, localization, mods, photo mode, frame generation, online | None | — | — |
@@ -56,7 +56,7 @@ In this order.
 
 1. Resolution scaling (4): motion vectors, see `motion-vectors.md` (owner decides).
 2. Skip intro (13): a hand check.
-3. Licence file and About page (18).
+3. Licence file and About page (18): a hand check.
 4. SDL pads and deadzone setting (10).
 5. Widescreen 21:9 and 32:9 (5, large).
 6. Logging (15): "Open log folder".

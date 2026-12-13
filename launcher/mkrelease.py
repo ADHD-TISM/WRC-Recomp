@@ -146,6 +146,7 @@ def main(argv, pinned=PY_FILES):
         z.writestr("release_tag.txt", tag + "\n")
         z.writestr("recomplauncher.json", shipped)
         z.writestr("THIRD_PARTY_NOTICES.txt", notices)
+        z.write(os.path.join(HERE, "..", "LICENSE"), "LICENSE")
     os.replace(zpath + ".tmp", zpath)
     print("packed %s (%d bytes)" % (zpath, os.path.getsize(zpath)))
 
