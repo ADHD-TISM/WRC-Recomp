@@ -76,6 +76,17 @@ keep the full width. A texture pack's pictures are no longer held to the PS2 sam
 to the release without a pack. Not done: moving HUD parts to the screen corners, redrawn fonts, results screens,
 replays, split screen.
 
+HD pack at 21:9, 4x full screen (2026-12-13, 3 runs each, pack and no pack in turn, Vulkan): over the race,
+pictures shown more than 20 ms late: 3, 2, 3 with the pack; 3, 5, 4 without. Sound gaps before the last frame: 0 in
+all 6. At the start of a stage: 6, 5, 7 late pictures against 1, 1, 2: each 1024 x 1024 picture costs about 2.4 ms
+to set up (7 Vulkan images, each its own allocation). The exit report's "frames over 17 ms" is not a measure here:
+once one stall fills the frame queue, the emulator thread waits for the graphics thread to free a frame slot and counts that wait. One image with
+mip levels per picture would cut the stage-start cost; not done.
+
+Results screen, replays (2026-12-13, 16:9, 21:9, 32:9) and split screen (21:9, 16:9, 32:9) look right. The 3D car
+in the menus looks stretched at wide widths; the game sets 4/3 on one camera path whatever its widescreen option
+says (`widescreen-plan.md`), which is the likely cause. Not fixed.
+
 ## 4. Hard points
 
 1. **A player's setup cannot dump by itself yet.** The textures appear only when the game draws them. Options:
