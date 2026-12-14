@@ -52,6 +52,8 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   among them), 16:9, 21:9 and 32:9 widescreen (the HUD keeps its shape; menus and videos at
   4:3), windowed or full screen, V-Sync.
 - An in-game settings menu (Esc, or Select+Start on a pad).
+- A screenshot key, F9: the picture as the window shows it, saved in the
+  `screenshots` folder in the game folder, where `wrc.log` is.
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,
   Big Picture mode (the game starts full screen there), and a disc check
   against Redump.

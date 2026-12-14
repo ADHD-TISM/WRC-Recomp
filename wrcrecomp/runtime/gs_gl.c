@@ -217,11 +217,13 @@ static void set_fullscreen(HWND h, int on) {
 }
 
 int menu_on_key(WPARAM vk, LPARAM l); int menu_save_pending(void);
+extern volatile LONG g_shot_request; void screenshot_save(u32 *pix, int w, int h, int bgra, int flip);
 static volatile int close_pending;   /* WM_CLOSE seen; gsgl_pump acts on it */
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_KEYDOWN:
         if (w == VK_F11) { set_fullscreen(h, !is_full); return 0; }
+        if (w == VK_F9) { if (!(l & (1 << 30))) g_shot_request = 1; return 0; }   /* once a press: saved at the next present */
         if (menu_on_key(w, l)) return 0;   /* Esc opens the in-game menu; while open it takes the keys */
         break;
     case WM_SYSKEYDOWN: if (w == VK_RETURN && (l & (1 << 29))) { set_fullscreen(h, !is_full); return 0; } break;
@@ -2236,6 +2238,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     { extern volatile int g_menu_visible; if (g_menu_visible) menu_overlay(cw, ch); }   /* in-game menu (menu.c) */
+    if (cw > 0 && ch > 0 && InterlockedExchange(&g_shot_request, 0)) {   /* the screenshot key (screenshot.c), OpenGL drawing */
+        u32 *pix = malloc((size_t)cw * ch * 4);
+        if (pix) { glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix); screenshot_save(pix, cw, ch, 0, 1); }
+    }
     {   /* GS_SHOT_WINDOW=1: with GS_SHOT, also save the presented window (debugging the present filter) */
         static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
         if (ww && shot && cw > 0 && ch > 0) {
