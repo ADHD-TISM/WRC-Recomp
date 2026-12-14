@@ -306,7 +306,7 @@
       "id": "filter",
       "label": "Picture filter",
       "group": "Picture",
-      "help": "How the picture is scaled to the window.",
+      "help": "How the picture is scaled to the window. FXAA smooths jagged edges at low 3D resolution and softens small text.",
       "choices": [
         {
           "label": "Smooth",
@@ -336,6 +336,12 @@
           "label": "FSR 1",
           "set": {
             "filter": "fsr"
+          }
+        },
+        {
+          "label": "FXAA",
+          "set": {
+            "filter": "fxaa"
           }
         }
       ],

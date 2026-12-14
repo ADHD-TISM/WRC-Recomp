@@ -100,7 +100,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_WIDE: snprintf(out, n, "%s%s", ((const char *[]){ "Off (4:3)", "16:9", "21:9", "32:9" })[g_cfg.widescreen],
                            (g_cfg.widescreen != WS_OFF) != (ws_active() != WS_OFF) ? ", next race" : ""); break;
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "Stretch to window" : "Keep shape"); break;
-    case IT_FILTER: snprintf(out, n, "%s", ((const char *[]){ "Smooth", "Sharp pixels", "Bilinear", "Sharp bilinear", "FSR 1" })[g_cfg.filter]); break;
+    case IT_FILTER: snprintf(out, n, "%s", ((const char *[]){ "Smooth", "Sharp pixels", "Bilinear", "Sharp bilinear", "FSR 1", "FXAA" })[g_cfg.filter]); break;
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
     case IT_SCALE:
@@ -123,7 +123,7 @@ static void value_text(int i, char *out, size_t n) {
 static void ini_value(int i, char *out, size_t n) {
     switch (i) {
     case IT_ASPECT: snprintf(out, n, "%s", g_cfg.stretch ? "stretch" : "4:3"); break;
-    case IT_FILTER: snprintf(out, n, "%s", ((const char *[]){ "smooth", "nearest", "bilinear", "sharp", "fsr" })[g_cfg.filter]); break;
+    case IT_FILTER: snprintf(out, n, "%s", ((const char *[]){ "smooth", "nearest", "bilinear", "sharp", "fsr", "fxaa" })[g_cfg.filter]); break;
     case IT_FULL: snprintf(out, n, "%d", gsgl_is_fullscreen()); break;
     case IT_SCALE: if (gsgl_scale_match()) snprintf(out, n, "auto"); else snprintf(out, n, "%d", gsgl_scale()); break;
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "scaled" : "native"); break;

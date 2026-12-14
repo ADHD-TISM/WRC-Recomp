@@ -995,6 +995,7 @@ static GLuint wprog; static GLint wu_dst, wu_src, wu_tex, wu_old, wu_wrap, wu_ma
  * When the picture is enlarged it is one bilinear tap, as before. */
 static GLuint pprog; static GLint pu_dst, pu_src, pu_tex;
 static GLuint sprog; static GLint su_dst, su_src;   /* sharp bilinear */
+static GLuint xprog; static GLint xu_dst, xu_src;   /* FXAA */
 static GLuint eprog, rprog; static GLint eu_dst, eu_src, ru_dst, ru_src;   /* FSR 1: upscale, sharpen */
 static const char *pfs_src =
     "#version 330 core\n"
@@ -1030,6 +1031,50 @@ static const char *sfs_src =   /* Sharp bilinear, as shaders/sharp.frag */
     "  vec2 t = v_uv * ts, flat_half = 0.5 - 0.5 / scale, d = fract(t) - 0.5;\n"
     "  vec2 f = (d - clamp(d, -flat_half, flat_half)) * scale + 0.5;\n"
     "  o = vec4(texture(u_tex, (floor(t) + f) / ts).rgb, 1.0);\n"
+    "}\n";
+static const char *xfs_src =   /* FXAA, as shaders/fxaa.frag */
+    "#version 330 core\n"
+    "uniform sampler2D u_tex; in vec2 v_uv; out vec4 o;\n"
+    "uniform vec4 u_src;\n"
+    "vec3 tap(vec2 p) {\n"
+    "  vec2 half_px = 0.5 / vec2(textureSize(u_tex, 0));\n"
+    "  return textureLod(u_tex, clamp(p, min(u_src.xy, u_src.zw) + half_px, max(u_src.xy, u_src.zw) - half_px), 0.0).rgb;\n"
+    "}\n"
+    "vec3 fxaa(vec2 c, vec2 px) {\n"
+    "  vec3 m = tap(c);\n"
+    "  const vec3 w = vec3(0.299, 0.587, 0.114);\n"
+    "  float lm = dot(m, w);\n"
+    "  float nw = dot(tap(c + px * vec2(-0.5, -0.5)), w);\n"
+    "  float ne = dot(tap(c + px * vec2( 0.5, -0.5)), w);\n"
+    "  float sw = dot(tap(c + px * vec2(-0.5,  0.5)), w);\n"
+    "  float se = dot(tap(c + px * vec2( 0.5,  0.5)), w);\n"
+    "  float lo = min(lm, min(min(nw, ne), min(sw, se))), hi = max(lm, max(max(nw, ne), max(sw, se)));\n"
+    "  if (hi - lo < max(0.0312, hi * 0.125)) return m;\n"
+    "  vec2 d = vec2((sw + se) - (nw + ne), (nw + sw) - (ne + se));\n"
+    "  float least = max((nw + ne + sw + se) * 0.03125, 0.0078125);\n"
+    "  d = clamp(d / (min(abs(d.x), abs(d.y)) + least), -8.0, 8.0) * px;\n"
+    "  vec3 a = 0.5 * (tap(c - d / 6.0) + tap(c + d / 6.0));\n"
+    "  vec3 b = 0.5 * a + 0.25 * (tap(c - d * 0.5) + tap(c + d * 0.5));\n"
+    "  float lb = dot(b, w);\n"
+    "  return lb < lo || lb > hi ? a : b;\n"
+    "}\n"
+    "void main() {\n"
+    "  vec2 ts = vec2(textureSize(u_tex, 0));\n"
+    "  vec2 fp = max(abs(vec2(dFdx(v_uv.x), dFdy(v_uv.y))), abs(vec2(dFdy(v_uv.x), dFdx(v_uv.y)))) * ts;\n"
+    "  if (max(fp.x, fp.y) > 1.5) {   /* shrunk into the window: the average smooths the edges already */\n"
+    "    ivec2 n = ivec2(clamp(ceil(fp / 2.0), vec2(1.0), vec2(8.0)));\n"
+    "    vec2 st = fp / ts / vec2(n);\n"
+    "    vec2 base = v_uv - 0.5 * fp / ts + 0.5 * st;\n"
+    "    if (n == ivec2(1)) base = v_uv;\n"
+    "    vec3 acc = vec3(0.0);\n"
+    "    for (int y = 0; y < n.y; y++) for (int x = 0; x < n.x; x++) acc += textureLod(u_tex, base + st * vec2(x, y), 0.0).rgb;\n"
+    "    o = vec4(acc / float(n.x * n.y), 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  vec2 px = 1.0 / ts, t = v_uv * ts - 0.5, f = fract(t), c = (floor(t) + 0.5) * px;\n"
+    "  vec3 top = mix(fxaa(c, px), fxaa(c + vec2(px.x, 0.0), px), f.x);\n"
+    "  vec3 bot = mix(fxaa(c + vec2(0.0, px.y), px), fxaa(c + px, px), f.x);\n"
+    "  o = vec4(mix(top, bot, f.y), 1.0);\n"
     "}\n";
 static const char *wfs_src =
     "#version 330 core\n"
@@ -2217,15 +2262,15 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             } else filter = FILTER_SMOOTH;
           no_fsr:;
         }
-        GLuint fprog = bil ? 0 : filter == FILTER_SMOOTH ? pprog : filter == FILTER_SHARP ? sprog : 0;   /* else one tap */
+        GLuint fprog = bil ? 0 : filter == FILTER_SMOOTH ? pprog : filter == FILTER_SHARP ? sprog : filter == FILTER_FXAA ? xprog : 0;   /* else one tap */
         if (fsr) {                                /* sharpen the upscaled image into the window */
             cglUseProgram(rprog);
             glUniform4f(ru_dst, -1, 1, 1, -1);
             glUniform4f(ru_src, 0, 0, 1, 1);
         } else if (fprog) {                       /* area (supersampling) or sharp bilinear */
             cglUseProgram(fprog);
-            glUniform4f(filter == FILTER_SHARP ? su_dst : pu_dst, -1, 1, 1, -1);
-            glUniform4f(filter == FILTER_SHARP ? su_src : pu_src, u0, v0, u1, v1);
+            glUniform4f(filter == FILTER_SHARP ? su_dst : filter == FILTER_FXAA ? xu_dst : pu_dst, -1, 1, 1, -1);
+            glUniform4f(filter == FILTER_SHARP ? su_src : filter == FILTER_FXAA ? xu_src : pu_src, u0, v0, u1, v1);
         } else {
             glUniform4f(cu_dst, -1, 1, 1, -1);       /* GS row 0 at the top */
             glUniform4f(cu_src, u0, v0, u1, v1);
@@ -2437,6 +2482,10 @@ int gsgl_init(int show_window, int scale) {
         su_dst = glGetUniformLocation(sprog, "u_dst"); su_src = glGetUniformLocation(sprog, "u_src");
         cglUseProgram(sprog); glUniform1i(glGetUniformLocation(sprog, "u_tex"), 0);
     } else LOG("gs: sharp-bilinear shader failed; presenting with one bilinear tap\n");
+    if ((xprog = link(cvs_src, xfs_src))) {
+        xu_dst = glGetUniformLocation(xprog, "u_dst"); xu_src = glGetUniformLocation(xprog, "u_src");
+        cglUseProgram(xprog); glUniform1i(glGetUniformLocation(xprog, "u_tex"), 0);
+    } else LOG("gs: FXAA shader failed; presenting with one bilinear tap\n");
     if ((eprog = link(cvs_src, gl_fsr_easu_frag)) && (rprog = link(cvs_src, gl_fsr_rcas_frag))) {
         eu_dst = glGetUniformLocation(eprog, "u_dst"); eu_src = glGetUniformLocation(eprog, "u_src");
         cglUseProgram(eprog); glUniform1i(glGetUniformLocation(eprog, "u_tex"), 0);

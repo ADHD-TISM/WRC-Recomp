@@ -24,7 +24,7 @@ void cfg_pad_value(int b, char *out, int n);   /* the ini value of control b's b
 #define SCALE_MAX 8
 #define SCALE_MATCH (-1)
 /* the present filters, in the menu's order */
-enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_FSR, FILTER_COUNT };
+enum { FILTER_SMOOTH, FILTER_NEAREST, FILTER_BILINEAR, FILTER_SHARP, FILTER_FSR, FILTER_FXAA, FILTER_COUNT };
 
 /* widescreen, in the menu's order. The game knows off and on (16:9); the wider two replace its 16:9 at the camera */
 enum { WS_OFF, WS_16_9, WS_21_9, WS_32_9, WS_COUNT };

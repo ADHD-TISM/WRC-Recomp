@@ -137,7 +137,7 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "fullscreen")) g_cfg.fullscreen = as_bool(v);
     else if (!_stricmp(k, "aspect")) g_cfg.stretch = !_stricmp(v, "stretch");
     else if (!_stricmp(k, "filter")) g_cfg.filter = !_stricmp(v, "nearest") ? FILTER_NEAREST : !_stricmp(v, "bilinear") ? FILTER_BILINEAR
-                                  : !_stricmp(v, "sharp") ? FILTER_SHARP : !_stricmp(v, "fsr") ? FILTER_FSR : FILTER_SMOOTH;
+                                  : !_stricmp(v, "sharp") ? FILTER_SHARP : !_stricmp(v, "fsr") ? FILTER_FSR : !_stricmp(v, "fxaa") ? FILTER_FXAA : FILTER_SMOOTH;
     else if (!_stricmp(k, "layers_2d")) g_cfg.scaled_2d = !_stricmp(v, "scaled");
     else if (!_stricmp(k, "frame_limit")) g_cfg.frame_limit = as_bool(v);
     else if (!_stricmp(k, "texture_dump")) g_cfg.texture_dump = as_bool(v);

@@ -32,7 +32,7 @@
   ["window_size", "auto", "Window size in pixels (WxH), or auto"],
   ["widescreen", "0", "Picture width: 0 = 4:3, 1 = 16:9 (the game's own mode), 21:9 or 32:9 (wider view)"],
   ["aspect", "4:3", "4:3 = console shape with black bars, stretch = fill the window"],
-  ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear) or fsr (FSR 1)"],
+  ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear), fsr (FSR 1) or fxaa (smooths jagged edges)"],
   ["layers_2d", "native", "Menus, HUD and movies: native = at the PS2 resolution, scaled = at the 3D resolution"],
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
   ["skip_intro", "after_first", "Intro movie: after_first = plays on the first launch, then skipped; always = skipped; never = plays (the logos always show)"],
@@ -112,13 +112,14 @@
    },
    {
     "id": "filter", "label": "Picture filter", "group": "Picture",
-    "help": "How the picture is scaled to the window.",
+    "help": "How the picture is scaled to the window. FXAA smooths jagged edges at low 3D resolution and softens small text.",
     "choices": [
      { "label": "Smooth", "set": { "filter": "smooth" } },
      { "label": "Sharp pixels", "set": { "filter": "nearest" } },
      { "label": "Bilinear", "set": { "filter": "bilinear" } },
      { "label": "Sharp bilinear", "set": { "filter": "sharp" } },
-     { "label": "FSR 1", "set": { "filter": "fsr" } }
+     { "label": "FSR 1", "set": { "filter": "fsr" } },
+     { "label": "FXAA", "set": { "filter": "fxaa" } }
     ],
     "defaults": { "filter": "smooth" }
    },

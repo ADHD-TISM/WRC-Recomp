@@ -48,8 +48,8 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   with vibration, a dead zone setting and button remapping; two players in split
   screen, on 2 pads or with player 1 on the keyboard. See "Gamepads" below.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
-  8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1
-  among them), 16:9, 21:9 and 32:9 widescreen (the HUD keeps its shape; menus and videos at
+  8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; six picture filters (FSR 1
+  and FXAA among them), 16:9, 21:9 and 32:9 widescreen (the HUD keeps its shape; menus and videos at
   4:3), windowed or full screen, V-Sync.
 - An in-game settings menu (Esc, or Select+Start on a pad).
 - A screenshot key, F9: the picture as the window shows it, saved in the
@@ -65,6 +65,9 @@ save keeps locked, and long play on other PCs and GPUs.
 
 Known: the intro movie's sound can glitch briefly; moving or resizing the
 window in the first seconds can cause short sound gaps.
+
+The FXAA picture filter smooths jagged edges at low 3D resolution. It also
+softens small text, so it is off unless you choose it.
 
 ## HD textures (experimental)
 

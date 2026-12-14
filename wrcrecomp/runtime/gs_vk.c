@@ -197,7 +197,7 @@ static VkBuffer stg; static VkDeviceMemory stg_mem; static void *stg_map; static
 static int sc_broken;
 static VkSemaphore old_sem[256]; static int n_old_sem;   /* present semaphores of earlier swapchains */
 /* the in-game menu is drawn into the swapchain image after the picture is blitted (vkd_present) */
-static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe, sharp_pipe, easu_pipe, rcas_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
+static VkRenderPass menu_rp; static VkPipeline menu_pipe, area_pipe, sharp_pipe, fxaa_pipe, easu_pipe, rcas_pipe; static VkPipelineLayout menu_pl; static VkDescriptorSetLayout menu_dsl;
 static VkImageView sview[16]; static VkFramebuffer sfb[16];
 static void destroy_menu_fbs(void) {
     for (int i = 0; i < 16; i++) {
@@ -1187,6 +1187,15 @@ static int menu_setup(void) {
             LOG("vk: no sharp-bilinear present pipeline: a bilinear blit is used\n");
         }
     }
+    if (r == VK_SUCCESS) {   /* the same, FXAA */
+        VkShaderModule xs = vk_make_module(spv_fxaa_frag, sizeof spv_fxaa_frag / 4);
+        ba.blendEnable = VK_FALSE; st[1].module = xs;
+        if (!xs || vkCreateGraphicsPipelines(vkc.dev, VK_NULL_HANDLE, 1, &gp, NULL, &fxaa_pipe) != VK_SUCCESS) {
+            fxaa_pipe = VK_NULL_HANDLE;
+            LOG("vk: no FXAA present pipeline: a bilinear blit is used\n");
+        }
+        if (xs) vkDestroyShaderModule(vkc.dev, xs, NULL);
+    }
     if (r == VK_SUCCESS) {   /* FSR 1: the upscale into an image of its own, then the sharpening into the window */
         VkShaderModule es = vk_make_module(spv_fsr_easu_frag, sizeof spv_fsr_easu_frag / 4), rs2 = vk_make_module(spv_fsr_rcas_frag, sizeof spv_fsr_rcas_frag / 4);
         ba.blendEnable = VK_FALSE;
@@ -1338,7 +1347,7 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
         int y0 = ch - (vy + vh);   /* the viewport is given from the bottom-left (GL) */
         int pic = m && vw > 0 && vh > 0;
         VkPipeline pipe = VK_NULL_HANDLE;   /* Smooth and Sharp bilinear draw through a shader; the others blit */
-        if (pic && !no_area() && menu_setup()) pipe = filter == FILTER_SMOOTH ? area_pipe : filter == FILTER_SHARP ? sharp_pipe : VK_NULL_HANDLE;
+        if (pic && !no_area() && menu_setup()) pipe = filter == FILTER_SMOOTH ? area_pipe : filter == FILTER_SHARP ? sharp_pipe : filter == FILTER_FXAA ? fxaa_pipe : VK_NULL_HANDLE;
         dtex area = pipe ? src : 0;
         float auv[4] = { u0, v0, u1, v1 };
         if (pic && !no_area() && filter == FILTER_FSR) {
