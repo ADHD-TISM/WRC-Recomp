@@ -35,10 +35,10 @@ have not been run.
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 6 | Anti-aliasing | Partial | Supersampling through 3D resolution | FXAA, SMAA, MSAA |
-| 12 | Audio | Partial | Master volume | Music and effects volumes; device picker |
-| 13 | Quality-of-life | Partial | Clean Exit | A screenshot key |
-| 19 | Packaging and updates | Partial | Release zip with its own Python, RecompLauncher manifest and catalog entry, settings and saves kept across updates | A version in the window title |
+| 6 | Anti-aliasing | Partial | Supersampling through 3D resolution; an FXAA picture filter | SMAA, MSAA; FXAA before the HUD |
+| 12 | Audio | Partial | Master volume; the game's own music, effects and co-driver volumes (Options, Sound) | Device picker |
+| 13 | Quality-of-life | Partial | Clean Exit; a screenshot key (F9, with the HUD) | A screenshot without the HUD |
+| 19 | Packaging and updates | Partial | Release zip with its own Python, RecompLauncher manifest and catalog entry, settings and saves kept across updates, the version in the window title | An update check |
 | 20 | Linux and Steam Deck | None | Setup is not hidden on Linux (Proton); not tried | A tested Linux or Proton run |
 | 29 | Platform integration | None | — | Achievements |
 | 7, 8, 21–28 | ReShade, RT, latency, patch database, textures, localization, mods, photo mode, frame generation, online | None | — | — |
