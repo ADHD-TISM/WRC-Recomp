@@ -390,6 +390,35 @@ static void rotate_logs(void) {
     else if (GetFileAttributesA("wrc_rot.log") != INVALID_FILE_ATTRIBUTES) log_move("wrc.log", "wrc_prev.log");
 }
 
+/* Two busy threads on one physical core (hyper-threading) each run far slower, and Windows does put them
+   there: the same race took 16.7 ms a frame at times and 12 ms at others, at one clock speed. With 6 or more
+   fast cores, ask for one logical processor of each (CPU sets: a preference, not a hard lock).
+   WRC_CPU_SETS=0: leave it to Windows. */
+static void one_thread_per_core(void) {
+    const char *e = getenv("WRC_CPU_SETS");
+    if (e && !atoi(e)) return;
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    BOOL (WINAPI *info)(void *, ULONG, ULONG *, HANDLE, ULONG) = (void *)GetProcAddress(k, "GetSystemCpuSetInformation");
+    BOOL (WINAPI *use)(HANDLE, const ULONG *, ULONG) = (void *)GetProcAddress(k, "SetProcessDefaultCpuSets");
+    static union { u64 align; u8 b[32 * 256]; } buf;
+    ULONG len = 0; DWORD_PTR mine = 0, all = 0;
+    if (!info || !use || !info(&buf, sizeof buf, &len, GetCurrentProcess(), 0)) return;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) || !mine) return;   /* 0: threads in several groups */
+    /* SYSTEM_CPU_SET_INFORMATION: Size, Type, Id, Group, then bytes: logical, core, cache, node, class.
+       Only processors this process may run on count (a hard affinity set by the user wins over CPU sets). */
+    ULONG ids[64]; u32 n = 0, best = 0, usable = 0; u8 seen[256] = { 0 };
+    for (int pass = 0; pass < 2; pass++)   /* first the fastest class of core, then one processor of each such core */
+        for (u32 at = 0; at + 20 <= len; ) {
+            const u8 *r = buf.b + at; u32 size = *(const u32 *)r; if (!size) break;
+            at += size;
+            if (*(const u32 *)(r + 4) != 0 || *(const u16 *)(r + 12) != 0 || r[14] >= 64 || !(mine >> r[14] & 1)) continue;
+            if (!pass) { usable++; if (r[18] > best) best = r[18]; }
+            else if (r[18] == best && !seen[r[15]] && n < 64) { seen[r[15]] = 1; ids[n++] = *(const u32 *)(r + 8); }
+        }
+    if (n < 6 || n == usable) return;   /* few cores: every thread of them is needed; one per core already: nothing to do */
+    if (use(GetCurrentProcess(), ids, n)) LOG("cpu: one thread per core on %u cores (WRC_CPU_SETS=0: off)\n", n);
+}
+
 int main(int argc, char **argv) {
     const char *disc = ".";
     int gs_scale = 2, scale_given = 0;
@@ -429,6 +458,7 @@ int main(int argc, char **argv) {
     /* above normal: background work (builds, other programs) must not take the
        EE and graphics threads' time; frames late by that were audio underruns */
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    one_thread_per_core();
     /* A normal launch (stderr is the console, e.g. the Play WRC shortcut with its
        window minimized) keeps the log in the disc folder: wrc.log for this run,
        wrc_prev.log for the one before, then wrc_2.log to wrc_9.log (10 runs).
