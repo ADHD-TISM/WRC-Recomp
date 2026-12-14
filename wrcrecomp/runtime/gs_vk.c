@@ -353,6 +353,7 @@ void gsvk_present_pixels(const uint32_t *rgba, int w, int h, int repeat) {
  * Batches with the same target, depth and sampled images stay in one render
  * pass. */
 #include "gsdev.h"
+static void vkq_drain(void);   /* below: every entry but the draw waits for the recording thread */
 #define NSLOT 3
 #define STAGE_BYTES (64u << 20)
 #define VBUF_BYTES (32u << 20)
@@ -492,7 +493,7 @@ static u8 *stage_alloc(u32 bytes, VkBuffer *buf, u32 *off) {
     return s->smap + *off;
 }
 
-dtex vkd_tex_new(int w, int h, int fmt) {
+dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain();
     int k; for (k = 0; k < NIMG && img[k].used; k++) {}
     if (k == NIMG) { LOG("vk: out of image slots\n"); return 0; }
     vimg *m = &img[k];
@@ -526,7 +527,7 @@ dtex vkd_tex_new(int w, int h, int fmt) {
     }
     return (dtex)(k + 1);
 }
-void vkd_tex_free(dtex t) {
+void vkd_tex_free(dtex t) { vkq_drain();
     vimg *m = IM(t); if (!m) return;
     if (pass_on && (pass_c == t || pass_z == t)) end_pass();
     vslot *s = &slot[cs]; cmd();
@@ -538,7 +539,7 @@ void vkd_tex_free(dtex t) {
     s->trash[s->ntrash].kind = 0; s->trash[s->ntrash].idx = (int)(m - img); s->trash[s->ntrash].h0 = (u64)m->img; s->trash[s->ntrash].h1 = (u64)m->mem; s->trash[s->ntrash].h2 = (u64)m->view; s->ntrash++;
     memset(m, 0, sizeof *m); m->used = 2;
 }
-void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) {
+void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) { vkq_drain();
     VkBuffer b; u32 off; u8 *p = stage_alloc((u32)w * h * 4, &b, &off); if (!p) return;
     memcpy(p, pix, (size_t)w * h * 4);
     end_pass(); barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -547,13 +548,13 @@ void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) {
     vkCmdCopyBufferToImage(xfer(), b, IM(t)->img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
 }
 int vkd_max_dim(void) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr); return (int)pr.limits.maxImageDimension2D; }
-void vkd_clear_color(dtex t, float r, float g, float b, float a) {
+void vkd_clear_color(dtex t, float r, float g, float b, float a) { vkq_drain();
     if (!IM(t)) return;   /* its allocation failed (logged) */
     barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue c = { .float32 = { r, g, b, a } }; VkImageSubresourceRange rg = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     vkCmdClearColorImage(xfer(), IM(t)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &rg);
 }
-void vkd_clear_depth(dtex c, dtex z, float v) {
+void vkd_clear_depth(dtex c, dtex z, float v) { vkq_drain();
     (void)c;
     if (!IM(z)) return;
     barrier_to(z, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -576,13 +577,13 @@ static void blit(dtex src, int sx, int sy, int sw, int sh, dtex dst, int dx, int
                        .dstSubresource = { vasp(b->fmt), 0, 0, 1 }, .dstOffsets = { { dx, dy, 0 }, { dx + dw, dy + dh, 1 } } };
     vkCmdBlitImage(xfer(), a->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, f);
 }
-void vkd_put_rgba(dtex t, int tw, int th, int dx, int dy, int dw, int dh, const u32 *pix, int w, int h) {
+void vkd_put_rgba(dtex t, int tw, int th, int dx, int dy, int dw, int dh, const u32 *pix, int w, int h) { vkq_drain();
     (void)tw; (void)th;
     if (!scratch_img(&upl_img, w, h, DF_RGBA8)) return;
     vkd_tex_upload(upl_img, 0, 0, w, h, pix);
     blit(upl_img, 0, 0, w, h, t, dx, dy, dw, dh, VK_FILTER_NEAREST);
 }
-void vkd_copy_rect(dtex src, int sx, int sy, dtex dst, int dx, int dy, int w, int h) {
+void vkd_copy_rect(dtex src, int sx, int sy, dtex dst, int dx, int dy, int w, int h) { vkq_drain();
     if (w <= 0 || h <= 0) return;
     vimg *a = IM(src), *b = IM(dst); if (!a || !b) return;
     if (a->fmt != b->fmt) { blit(src, sx, sy, w, h, dst, dx, dy, w, h, VK_FILTER_NEAREST); return; }
@@ -615,7 +616,7 @@ static void record_read_down(dtex t, int s, int x, int y, int w, int h, VkBuffer
     blit(t, x * s, y * s, w * s, h * s, rd_img, 0, 0, w, h, VK_FILTER_NEAREST);
     copy_to_buffer(rd_img, 0, 0, w, h, b);
 }
-void vkd_read_down(dtex t, int s, int x, int y, int w, int h, int exact, u32 *out) {
+void vkd_read_down(dtex t, int s, int x, int y, int w, int h, int exact, u32 *out) { vkq_drain();
     if (s > 1 && exact) {
         size_t n = (size_t)w * s * h * s * 4;
         if (!rb_ensure(&rbb, &rbm, &rbmap, &rbsize, n)) return;
@@ -639,21 +640,21 @@ static int ab_find(void *owner, int k, int make) {
     for (int i = 0; i < 64; i++) if (!ab[i].owner) { memset(&ab[i], 0, sizeof ab[i]); ab[i].owner = owner; ab[i].k = k; return i; }
     return -1;
 }
-void vkd_read_down_async(dtex t, int s, int x, int y, int w, int h, void *owner, int k) {
+void vkd_read_down_async(dtex t, int s, int x, int y, int w, int h, void *owner, int k) { vkq_drain();
     int i = ab_find(owner, k, 1); if (i < 0) return;
     if (ab[i].full && ab[i].serial > serial_done) wait_serial(ab[i].serial);   /* still being written: let it land */
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return;
     record_read_down(t, s, x, y, w, h, ab[i].b);
     ab[i].serial = slot[cs].serial; ab[i].full = 1; ab[i].lost = 0;
 }
-const u32 *vkd_async_map(void *owner, int k) {
+const u32 *vkd_async_map(void *owner, int k) { vkq_drain();
     int i = ab_find(owner, k, 0); if (i < 0 || !ab[i].full) return NULL;
     wait_serial(ab[i].serial);
     return ab[i].lost ? NULL : ab[i].map;
 }
-int vkd_async_lost(void *owner, int k) { int i = ab_find(owner, k, 0); return i >= 0 && ab[i].full && ab[i].lost; }
-void vkd_async_unmap(void *owner, int k) { (void)owner; (void)k; }
-void vkd_async_free(void *owner) {
+int vkd_async_lost(void *owner, int k) { vkq_drain(); int i = ab_find(owner, k, 0); return i >= 0 && ab[i].full && ab[i].lost; }
+void vkd_async_unmap(void *owner, int k) { vkq_drain(); (void)owner; (void)k; }
+void vkd_async_free(void *owner) { vkq_drain();
     for (int i = 0; i < 64; i++) if (ab[i].owner == owner) {
         if (ab[i].full && ab[i].serial > serial_done) wait_serial(ab[i].serial);
         vk_free_buffer(&ab[i].b, &ab[i].m, &ab[i].map); memset(&ab[i], 0, sizeof ab[i]);
@@ -663,7 +664,7 @@ void vkd_async_free(void *owner) {
    recorded into the frame's commands; vkd_async_peek gives the floats once the
    slot's fence has signalled, checking fences without blocking. 0: the previous
    read into this owner has not landed yet (the caller skips this one). */
-int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k) {
+int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k) { vkq_drain();
     int i = ab_find(owner, k, 1); if (i < 0) return 0;
     if (ab[i].full && ab[i].serial > serial_done) return 0;
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return 0;
@@ -673,7 +674,7 @@ int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k)
 }
 /* the data if it has landed, else NULL; never waits. Slots retire in serial order
    only, so serial_done never passes a slot that is still running. */
-const void *vkd_async_peek(void *owner, int k) {
+const void *vkd_async_peek(void *owner, int k) { vkq_drain();
     int i = ab_find(owner, k, 0); if (i < 0 || !ab[i].full) return NULL;
     while (ab[i].serial > serial_done) {
         vslot *lo = 0;
@@ -683,8 +684,8 @@ const void *vkd_async_peek(void *owner, int k) {
     }
     return ab[i].lost ? NULL : ab[i].map;
 }
-void vkd_async_release(void *owner, int k) { int i = ab_find(owner, k, 0); if (i >= 0) ab[i].full = 0; }
-void vkd_read_depth(dtex c, dtex z, int x, int y, int w, int h, float *out) {
+void vkd_async_release(void *owner, int k) { vkq_drain(); int i = ab_find(owner, k, 0); if (i >= 0) ab[i].full = 0; }
+void vkd_read_depth(dtex c, dtex z, int x, int y, int w, int h, float *out) { vkq_drain();
     (void)c;
     if (!rb_ensure(&rbb, &rbm, &rbmap, &rbsize, (size_t)w * h * 4)) return;
     copy_to_buffer(z, x, y, w, h, rbb); finish();
@@ -726,6 +727,74 @@ static VkFramebuffer framebuffer(dtex c, dtex z) {
     fbc[nfbc].c = c; fbc[nfbc].z = z; fbc[nfbc].fb = fb; nfbc++;
     return fb;
 }
+/* The recording thread: draws are the bulk of the graphics thread's work in the driver (about 7,800 a race
+   frame, most alone in their indirect call), so they are recorded on their own thread. One producer (the
+   graphics thread), one consumer, a ring of {size, vertex count, dev_batch, vertices}. Every other vkd_
+   entry waits for the ring to empty first (vkq_drain), so only one thread ever touches Vulkan at a time.
+   VK_THREAD=0: off; on by default with 12 or more logical processors (6 cores). */
+#define VKQ_BYTES (32u << 20)
+typedef struct { u32 size, n; dev_batch b; } vkq_item;   /* n = 0: skip to the ring's start */
+static u8 *vkq_ring; static u64 vkq_head, vkq_tail;      /* bytes ever written / consumed */
+static HANDLE vkq_ev; static DWORD vkq_tid; static int vkq_asleep, vkq_on;
+static u64 n_drains, n_drain_waits, t_drain;
+static void vkd_draw_batch_(const dev_batch *b, const gs_vertex *v, u32 n);
+
+static DWORD WINAPI vkq_main(void *p) {
+    (void)p;
+    for (u64 tail = 0;;) {
+        u64 head = __atomic_load_n(&vkq_head, __ATOMIC_ACQUIRE);
+        if (head == tail) {
+            for (int i = 0; i < 4000 && head == tail; i++) { YieldProcessor(); head = __atomic_load_n(&vkq_head, __ATOMIC_ACQUIRE); }
+            if (head == tail) {
+                __atomic_store_n(&vkq_asleep, 1, __ATOMIC_SEQ_CST);
+                if (__atomic_load_n(&vkq_head, __ATOMIC_SEQ_CST) == tail) WaitForSingleObject(vkq_ev, INFINITE);
+                __atomic_store_n(&vkq_asleep, 0, __ATOMIC_SEQ_CST);
+                continue;
+            }
+        }
+        const vkq_item *it = (const vkq_item *)(vkq_ring + tail % VKQ_BYTES);
+        u32 size = it->size;
+        if (it->n) {
+            LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0);
+            vkd_draw_batch_(&it->b, (const gs_vertex *)(it + 1), it->n);
+            QueryPerformanceCounter(&q1); if (g_frame > 6150) t_rec_late += (u64)(q1.QuadPart - q0.QuadPart);
+        }
+        tail += size;
+        __atomic_store_n(&vkq_tail, tail, __ATOMIC_RELEASE);
+    }
+}
+static void vkq_drain(void) {
+    if (!vkq_on || GetCurrentThreadId() == vkq_tid) return;
+    n_drains++;
+    if (__atomic_load_n(&vkq_tail, __ATOMIC_ACQUIRE) == vkq_head) return;
+    LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); n_drain_waits++;
+    for (u32 i = 0; __atomic_load_n(&vkq_tail, __ATOMIC_ACQUIRE) != vkq_head; i++)
+        if (i < 20000) YieldProcessor(); else SwitchToThread();
+    QueryPerformanceCounter(&q1); t_drain += (u64)(q1.QuadPart - q0.QuadPart);
+}
+static void vkq_start(void) {
+    const char *e = getenv("VK_THREAD");
+    if (e ? !atoi(e) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) < 12) return;
+    vkq_ring = malloc(VKQ_BYTES); vkq_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (!vkq_ring || !vkq_ev || !CreateThread(NULL, 0, vkq_main, NULL, 0, &vkq_tid)) return;
+    vkq_on = 1;
+    LOG("vk: draws are recorded on their own thread\n");
+}
+static void vkq_push(const dev_batch *b, const gs_vertex *v, u32 n) {
+    u32 size = (u32)((sizeof(vkq_item) + (size_t)n * sizeof(gs_vertex) + 15) & ~(size_t)15);
+    if (size > VKQ_BYTES / 4) { vkq_drain(); vkd_draw_batch_(b, v, n); return; }   /* too large to queue (never seen) */
+    u64 head = vkq_head; u32 at = (u32)(head % VKQ_BYTES), pad = at + size > VKQ_BYTES ? VKQ_BYTES - at : 0;
+    for (u32 i = 0; head + pad + size - __atomic_load_n(&vkq_tail, __ATOMIC_ACQUIRE) > VKQ_BYTES; i++)
+        if (i < 20000) YieldProcessor(); else SwitchToThread();   /* full: the recorder is behind */
+    if (pad) {   /* a skip item: items are 16-byte aligned, so its size and count fit */
+        u32 *h = (u32 *)(vkq_ring + at); h[0] = pad; h[1] = 0; head += pad; at = 0;
+    }
+    vkq_item *it = (vkq_item *)(vkq_ring + at);
+    it->size = size; it->n = n; it->b = *b; memcpy(it + 1, v, (size_t)n * sizeof(gs_vertex));
+    __atomic_store_n(&vkq_head, head + size, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&vkq_asleep, __ATOMIC_SEQ_CST)) SetEvent(vkq_ev);
+}
+
 static double t_pipe_ms;   /* time spent making draw pipelines on the GS thread */
 double vkd_pipe_ms(void) { return t_pipe_ms; }   /* kernel.c's slow-frame report (read racily: a hint) */
 /* Draw pipelines. The driver needs 30-370 ms for a new one (AMD), and a menu
@@ -969,8 +1038,11 @@ static void pack(const dev_uniforms *u, int afail_pass, vpush *p) {
     p->i5[0] = u->mipl; p->i5[1] = u->sgn[0]; p->i5[2] = u->sgn[1]; p->i5[3] = u->snap;
     memcpy(p->i6, u->region, 16); memcpy(p->i7, u->abd, 16);
 }
-static void vkd_draw_batch_(const dev_batch *b, const gs_vertex *v, u32 n);
 void vkd_draw_batch(const dev_batch *b, const gs_vertex *v, u32 n) {
+    if (vkq_on) {
+        if (n && (size_t)n * sizeof(gs_vertex) <= VBUF_BYTES) vkq_push(b, v, n);   /* larger: dropped, as below */
+        return;
+    }
     LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); vkd_draw_batch_(b, v, n); QueryPerformanceCounter(&q1);
     if (g_frame > 6150) t_rec_late += (u64)(q1.QuadPart - q0.QuadPart);
 }
@@ -1030,7 +1102,7 @@ static void vkd_draw_batch_(const dev_batch *b, const gs_vertex *v, u32 n) {
         run_n++;
     }
 }
-void vkd_resolve(dtex dst, int vw, int vh, const int *scr, const int *cm, dtex src, dtex old, int wrap, const u32 *mask4) {
+void vkd_resolve(dtex dst, int vw, int vh, const int *scr, const int *cm, dtex src, dtex old, int wrap, const u32 *mask4) { vkq_drain();
     flush_run();
     barrier_to(src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (old != src) barrier_to(old, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1223,7 +1295,7 @@ static dtex fsr_upscale(dtex src, const float *uv, int w, int h) {
 /* present: the picture's rectangle (u, v in 0..1 of src) into the window viewport, then the swapchain */
 static int make_swapchain(int cw, int ch);
 static int no_area(void) { static int v = -1; if (v < 0) v = getenv("GS_PRESENT_BILINEAR") != 0; return v; }   /* the old filter, for comparison */
-void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect) {
+void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect) { vkq_drain();
     if (!surf || cw <= 0 || ch <= 0) { submit(0, 0); return; }
     if (!swap || sc_broken || (int)sext.width != cw || (int)sext.height != ch) { sc_broken = 0; vkDeviceWaitIdle(vkc.dev); if (!make_swapchain(cw, ch)) { submit(0, 0); return; } }
     if ((int)sext.width != cw || (int)sext.height != ch) {
@@ -1309,8 +1381,9 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
     }
 }
 u64 g_keyflip[16];
-void vkd_end_frame(void) { submit(0, 0); }
-void vkd_stats(void) {
+void vkd_end_frame(void) { vkq_drain(); submit(0, 0); }
+void vkd_stats(void) { vkq_drain();
+    if (vkq_on) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); LOG("vk: recording thread: %llu drains, %llu had to wait, %.0f ms in all\n", (unsigned long long)n_drains, (unsigned long long)n_drain_waits, 1000.0 * (double)t_drain / (double)f.QuadPart); }
     if (g_vkdev) { LOG("vk: pipeline key bits flipped after frame 6150:"); for (int q = 0; q < 16; q++) LOG(" %d:%llu", q, (unsigned long long)g_keyflip[q]); LOG("\n"); }
     { LARGE_INTEGER f; QueryPerformanceFrequency(&f); if (g_vkdev) LOG("vk: read-backs: %.0f ms in their submits, %.0f ms waiting for the GPU\n", t_submit * 1000.0 / f.QuadPart, t_wait * 1000.0 / f.QuadPart);
       if (g_vkdev) LOG("vk: after frame 6150: %llu read-back waits, %.0f ms; %llu submits, %.0f ms; %llu slot reuses, %.0f ms (fence wait + retire); %.0f ms recording draws\n", (unsigned long long)n_wait_late, t_wait_late * 1000.0 / f.QuadPart,
@@ -1326,6 +1399,7 @@ void vkd_stats(void) {
 static void vk_atexit(void) {
     if (!g_vkdev) return;
     extern void gst_sync(void); gst_sync();
+    vkq_drain();   /* and the recording thread: it may still be submitting */
     vkDeviceWaitIdle(vkc.dev);
     pipe_cache_save();
     for (int i = 0; i < n_old_sem; i++) vkDestroySemaphore(vkc.dev, old_sem[i], NULL);   /* earlier swapchains' present semaphores */
@@ -1428,6 +1502,7 @@ int vkd_init(void) {
     g_vkdev = 1;
     atexit(vk_atexit);
     LOG("vk: device ready: Vulkan draws the GS%s\n", g_vk_indirect ? " (runs of draws as indirect calls)" : "");
+    vkq_start();
     return 1;
 }
 
