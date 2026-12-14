@@ -1,0 +1,54 @@
+name: Controller report
+description: Tell us how your gamepad works with the game.
+title: "Controller: "
+body:
+  - type: input
+    id: pad
+    attributes:
+      label: Gamepad model
+      placeholder: "DualSense, DualShock 4, Xbox Series, Switch Pro, ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: Connection
+      options:
+        - USB cable
+        - Bluetooth
+        - Wireless receiver
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Game version
+      description: 'Shown in the pause menu under "About".'
+      placeholder: "v0.1.9"
+    validations:
+      required: true
+  - type: dropdown
+    id: works
+    attributes:
+      label: Does it work?
+      options:
+        - "Yes"
+        - "No"
+    validations:
+      required: true
+  - type: textarea
+    id: failed
+    attributes:
+      label: What failed
+      description: "Which buttons, sticks or vibration. Leave empty if everything works."
+  - type: dropdown
+    id: steam
+    attributes:
+      label: Was the game started from Steam?
+      options:
+        - "No"
+        - "Yes, with Steam Input on"
+        - "Yes, with Steam Input off"
+  - type: markdown
+    attributes:
+      value: 'Please attach `wrc.log`: in the game, press Esc and choose "Open log folder".'

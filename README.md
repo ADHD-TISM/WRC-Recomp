@@ -45,14 +45,12 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
 - Memory card saves (files next to the game), written safely, with the last 3
   copies of the card kept.
 - Keyboard and gamepads (Xbox, PlayStation, Switch and others, through SDL 3),
-  with vibration, a dead zone setting and button remapping. PlayStation and
-  Switch pads are not yet tried on real hardware: please report how yours works,
-  with `wrc.log` ("Open log folder" in the Esc menu);
-  a second player on another pad or the keyboard, in split screen.
+  with vibration, a dead zone setting and button remapping; two players in split
+  screen, on 2 pads or with player 1 on the keyboard. See "Gamepads" below.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
   8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; five picture filters (FSR 1
   among them), 16:9, 21:9 and 32:9 widescreen (menus and HUD stretch), windowed or full screen, V-Sync.
-- An in-game settings menu (Esc).
+- An in-game settings menu (Esc, or Select+Start on a pad).
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,
   Big Picture mode (the game starts full screen there), and a disc check
   against Redump.
@@ -80,6 +78,22 @@ settings go in `wrc.ini` in the game's folder.
 
 The textures are the game's art: keep them on your own PC and do not share
 them. There is no ready-made pack.
+
+## Gamepads
+
+PlayStation pads (DualShock 4, DualSense) should work but are untested; please
+report. Switch pads are untested too. Use the
+[controller report](https://github.com/ADHD-TISM/WRC-Recomp/issues/new?template=controller-report.yml)
+and attach `wrc.log` ("Open log folder" in the Esc menu).
+
+The menus name buttons as PlayStation does, by their place on the pad: on an
+Xbox pad, Cross is A, Circle is B, Square is X, Triangle is Y and Select is
+Back.
+
+The setup puts `SDL3.dll` next to the game. Without it (a build by hand, or a
+failed download), only Xbox-style (XInput) pads work.
+
+If a pad acts wrong when launched from Steam, turn off Steam Input for the game.
 
 ## Requirements
 
