@@ -2368,7 +2368,9 @@ int gsgl_init(int show_window, int scale) {
         if (wh > mh) { ww = ww * mh / wh; wh = mh; }
         x = mon_rect.left + (mw - ww) / 2; y = mon_rect.top + (mh - wh) / 2;
     }
-    wnd = CreateWindowA("wrcrecomp", "WRC: World Rally Championship", WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
+    const char *app_version(void);
+    char title[96]; snprintf(title, sizeof title, "WRC: World Rally Championship - %s", app_version());
+    wnd = CreateWindowA("wrcrecomp", title, WS_OVERLAPPEDWINDOW | (shown ? WS_VISIBLE : 0),
                         x, y, ww, wh, NULL, NULL, wc.hInstance, NULL);
     if (!wnd) return 0;
     { extern volatile DWORD g_wnd_thread; g_wnd_thread = GetCurrentThreadId(); }   /* gsthread.c: its waits serve sent messages */
