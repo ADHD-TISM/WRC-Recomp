@@ -61,7 +61,7 @@ body:
       label: Log
       description: |
         Attach `wrc.log`: press **Esc** and choose **Open log folder** to find it. If your version has **Copy log** in the Esc menu, you can paste that here instead.
-        If the game crashed, attach any crash report files in the game folder too.
+        If the game crashed, put any crash report files from the game folder in a zip and attach that (GitHub refuses .dmp and .ini files). A crash dump holds folder names and pieces of the game's memory.
         Read it before posting and remove anything private.
       render: text
     validations:
