@@ -954,9 +954,9 @@ name moved into launcher/game.json:
   shots identical to the build before (17/17, Vulkan and OpenGL).
   shots/heapw3 no longer matched either build (frame 500 on): remade from
   8506e69 (Vulkan; OpenGL identical), the old set kept as heapw3_2026-12-01.
+  OpenGL no-window runs on this AMD driver can spin in the driver's DLL
+  teardown after the run ends (gdb: atio6axx), not ours.
 - Rebased onto origin/main (HD textures, 6778f80): with texture_pack=0 the
   route is 17/17 identical to heapw3 on Vulkan and OpenGL. The disc folder
   holds the dev HD pack (1350 pictures), so golden runs need
   texture_pack=0 (work/scripts/ref.sh sets it).
-  OpenGL no-window runs on this AMD driver can spin in the driver's DLL
-  teardown after the run ends (gdb: atio6axx), not ours.
