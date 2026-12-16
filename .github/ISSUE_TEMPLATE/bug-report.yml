@@ -61,7 +61,7 @@ body:
       label: Log
       description: |
         Warning: this issue is public. Anyone can open a pasted log or an attached file at once. Read a log before you paste or attach it, and remove anything private.
-        Attach `wrc.log`: press **Esc** and choose **Open log folder** to find it. If your version has **Copy log** in the Esc menu, you can paste that here instead.
+        Attach `wrc.log`: press **Esc** and choose **Open log folder** to find it. Write "none" if the game never started and there is no log.
         If the game crashed, put any crash report files from the game folder in a zip and attach that (GitHub refuses .dmp and .ini files). A crash dump holds folder names and pieces of the game's memory.
         If you paste a log, put a line of three backticks (```) above and below it, so it shows as plain text.
     validations:

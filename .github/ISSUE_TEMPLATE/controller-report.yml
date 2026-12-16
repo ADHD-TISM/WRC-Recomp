@@ -49,6 +49,10 @@ body:
         - "No"
         - "Yes, with Steam Input on"
         - "Yes, with Steam Input off"
-  - type: markdown
+  - type: textarea
+    id: log
     attributes:
-      value: 'Please attach `wrc.log`: in the game, press Esc and choose "Open log folder".'
+      label: Log
+      description: |
+        Warning: this issue is public. Anyone can open an attached file at once. Read a log before you attach it, and remove anything private.
+        Attach `wrc.log`: in the game, press **Esc** and choose **Open log folder** to find it.
