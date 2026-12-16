@@ -952,6 +952,7 @@ name moved into launcher/game.json:
 - Checked: menu 1x -> 4x, then resume: every picture after resume byte-
   identical to a run started at 4x (29 shots); label "4x, on resume". Route
   shots identical to the build before (17/17, Vulkan and OpenGL).
-  shots/heapw3 no longer matches either build (frame 500 on): stale.
+  shots/heapw3 no longer matched either build (frame 500 on): remade from
+  8506e69 (Vulkan; OpenGL identical), the old set kept as heapw3_2026-12-01.
   OpenGL no-window runs on this AMD driver can spin in the driver's DLL
   teardown after the run ends (gdb: atio6axx), not ours.
