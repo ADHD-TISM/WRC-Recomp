@@ -373,6 +373,29 @@
       }
     },
     {
+      "id": "hud_shape",
+      "label": "HUD shape",
+      "group": "Picture",
+      "help": "On wide pictures, Keep shape draws the race display, menus and movies in their own shape; Stretch widens them with the picture.",
+      "choices": [
+        {
+          "label": "Keep shape",
+          "set": {
+            "hud_shape": "keep"
+          }
+        },
+        {
+          "label": "Stretch",
+          "set": {
+            "hud_shape": "stretch"
+          }
+        }
+      ],
+      "defaults": {
+        "hud_shape": "keep"
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Picture",

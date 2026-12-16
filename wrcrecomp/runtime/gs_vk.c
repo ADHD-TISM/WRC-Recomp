@@ -1372,25 +1372,31 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
             vkCmdBlitImage(c, m->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
-        if (passed)
-            vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
-                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-        else
-            vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_WRITE_BIT, 0,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-        /* the screenshot key: copy this image out before it is shown */
+        /* the screenshot key: copy this image out before it is shown. The picture's writes go straight to the copy
+           (one barrier to TRANSFER_SRC): a barrier into PRESENT_SRC at BOTTOM_OF_PIPE would not chain to it (review) */
         VkBuffer shot_b = VK_NULL_HANDLE; VkDeviceMemory shot_m = VK_NULL_HANDLE; void *shot_map = NULL;
         if (rep == 0 && InterlockedExchange(&g_shot_request, 0)) {
-            if (shot_ok && vk_make_buffer((size_t)sext.width * sext.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &shot_b, &shot_m, &shot_map) && shot_map) {
-                vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_ACCESS_TRANSFER_READ_BIT,
-                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-                VkBufferImageCopy bc = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { sext.width, sext.height, 1 } };
-                vkCmdCopyImageToBuffer(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_b, 1, &bc);
-                VkMemoryBarrier host = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
-                vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, NULL, 0, NULL);
-                vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_READ_BIT, 0,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-            } else { if (shot_b) vk_free_buffer(&shot_b, &shot_m, &shot_map); shot_b = VK_NULL_HANDLE; LOG("screenshot: this device cannot copy the window's picture\n"); }
+            if (!(shot_ok && vk_make_buffer((size_t)sext.width * sext.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &shot_b, &shot_m, &shot_map) && shot_map)) {
+                if (shot_b) vk_free_buffer(&shot_b, &shot_m, &shot_map);
+                shot_b = VK_NULL_HANDLE; LOG("screenshot: this device cannot copy the window's picture\n");
+            }
+        }
+        VkImageLayout to = shot_b ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VkAccessFlags to_acc = shot_b ? VK_ACCESS_TRANSFER_READ_BIT : 0;
+        VkPipelineStageFlags to_stage = shot_b ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        if (passed)
+            vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, to, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, to_acc,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, to_stage);
+        else
+            vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to, VK_ACCESS_TRANSFER_WRITE_BIT, to_acc,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, to_stage);
+        if (shot_b) {
+            VkBufferImageCopy bc = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { sext.width, sext.height, 1 } };
+            vkCmdCopyImageToBuffer(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot_b, 1, &bc);
+            VkMemoryBarrier host = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
+            vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, NULL, 0, NULL);
+            vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_READ_BIT, 0,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
         }
         int aslot = cs;
         submit(acq, rel_sem[idx]);

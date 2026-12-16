@@ -34,6 +34,7 @@
   ["aspect", "4:3", "4:3 = console shape with black bars, stretch = fill the window"],
   ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear), fsr (FSR 1) or fxaa (smooths jagged edges)"],
   ["layers_2d", "native", "Menus, HUD and movies: native = at the PS2 resolution, scaled = at the 3D resolution"],
+  ["hud_shape", "keep", "Wide pictures (21:9, 32:9): keep = the HUD, menus and movies keep their shape, stretch = they widen with the picture"],
   ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
   ["skip_intro", "after_first", "Intro movie: after_first = plays on the first launch, then skipped; always = skipped; never = plays (the logos always show)"],
   ["volume", "100", "Game sound volume in percent"],
@@ -131,6 +132,15 @@
      { "label": "At 3D resolution", "set": { "layers_2d": "scaled" } }
     ],
     "defaults": { "layers_2d": "native" }
+   },
+   {
+    "id": "hud_shape", "label": "HUD shape", "group": "Picture",
+    "help": "On wide pictures, Keep shape draws the race display, menus and movies in their own shape; Stretch widens them with the picture.",
+    "choices": [
+     { "label": "Keep shape", "set": { "hud_shape": "keep" } },
+     { "label": "Stretch", "set": { "hud_shape": "stretch" } }
+    ],
+    "defaults": { "hud_shape": "keep" }
    },
    {
     "id": "vsync", "label": "V-Sync", "group": "Picture",
