@@ -183,8 +183,8 @@ static HWND wnd;
 static HDC dc;
 static int shown, S = 2;
 /* want: the resolution setting, 1..SCALE_MAX or SCALE_MATCH. One word, written by the EE (menu) and only read
-   by the GS thread, which makes S follow it at the next present (Codex) */
-static volatile int want = 2, smax = SCALE_MAX, applied_want = 2;   /* applied_want: the setting S follows now (GS thread) */
+   by the GS thread, which makes S follow it at the next present, or after the in-game menu closes (Codex) */
+static volatile int want = 2, smax = SCALE_MAX, applied_want = 2;   /* applied_want: the setting S follows now (written by the GS thread) */
 static BOOL (WINAPI *swap_interval_fn)(int);
 static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
@@ -2193,7 +2193,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
         {   /* GS_SHOT_WINDOW=1 with GS_SHOT: the presented window too, through the screenshot key's path (screenshots\*.png) */
             static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
-            if (ww) g_shot_request = shot;   /* a request vkd_present skipped (swapchain rebuilt) is not taken later (Codex) */
+            if (ww) g_shot_request = shot;   /* a request vkd_present skipped (swapchain rebuilt) is not taken later (Codex); F9 does not work then */
         }
         LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
         vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.filter, vsync_interval > 0 ? vsync_interval : 1, menu_tex, mrect);

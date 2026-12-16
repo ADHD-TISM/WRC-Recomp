@@ -105,7 +105,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
     case IT_SCALE:
-        if (gsgl_scale_match() && gsgl_scale_pending()) snprintf(out, n, "Match screen, on resume");
+        if (gsgl_scale_match() && gsgl_scale_pending()) snprintf(out, n, "Match, on resume");
         else if (gsgl_scale_match()) snprintf(out, n, "Match screen (%dx)", gsgl_scale());
         else snprintf(out, n, "%dx%s%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : "", gsgl_scale_pending() ? ", on resume" : "");
         break;
