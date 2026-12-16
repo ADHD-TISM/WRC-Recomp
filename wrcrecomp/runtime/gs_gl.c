@@ -184,7 +184,7 @@ static HDC dc;
 static int shown, S = 2;
 /* want: the resolution setting, 1..SCALE_MAX or SCALE_MATCH. One word, written by the EE (menu) and only read
    by the GS thread, which makes S follow it at the next present (Codex) */
-static volatile int want = 2, smax = SCALE_MAX;
+static volatile int want = 2, smax = SCALE_MAX, applied_want = 2;   /* applied_want: the setting S follows now (GS thread) */
 static BOOL (WINAPI *swap_interval_fn)(int);
 static int vsync_interval, frames_since_check;
 static double swap_wait_ms;
@@ -266,6 +266,7 @@ void gsgl_recheck_vsync(void) { vsync_recheck = 1; }
 void gsgl_request_scale(int s) { want = s; }
 int gsgl_scale(void) { int s = want; return s == SCALE_MATCH ? S : s; }
 int gsgl_scale_match(void) { return want == SCALE_MATCH; }
+int gsgl_scale_pending(void) { return want != applied_want; }   /* chosen in the menu, applies on resume */
 int gsgl_scale_max(void) { return smax; }
 int gsgl_snaps_2d(void) { return S > 1 && !g_cfg.scaled_2d; }
 int gsgl_has_focus(void) { return wnd && shown && GetForegroundWindow() == wnd; }
@@ -2095,7 +2096,12 @@ static void menu_overlay(int cw, int ch) {
 
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
     {
-        int s = want;
+        /* The in-game menu pauses the game, so nothing would draw the paused picture at a new scale: apply_scale
+           would show it from GS memory at 1x for every choice (issue #3). The change waits for the game to run;
+           so does Match screen's for a window resized meanwhile (F11 in the menu, Codex). */
+        extern volatile int g_menu_open;
+        int paused = g_menu_open, s = paused ? S : want;
+        if (!paused) applied_want = s;
         if (s == SCALE_MATCH) {
             RECT mr = { 0 };
             if (shown && wnd) GetClientRect(wnd, &mr);
@@ -2185,6 +2191,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
               if (mver >= 0) menu_tex = mt;   /* not before its first upload */
           } }
         if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
+        {   /* GS_SHOT_WINDOW=1 with GS_SHOT: the presented window too, through the screenshot key's path (screenshots\*.png) */
+            static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
+            if (ww) g_shot_request = shot;   /* a request vkd_present skipped (swapchain rebuilt) is not taken later (Codex) */
+        }
         LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
         vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.filter, vsync_interval > 0 ? vsync_interval : 1, menu_tex, mrect);
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
@@ -2396,6 +2406,7 @@ int gsgl_init(int show_window, int scale) {
         if (((e && !strcmp(e, "vulkan")) || (!e && g_cfg.vulkan)) && gsvk_init() && !vkd_init()) LOG("vk: the device cannot draw; OpenGL draws\n");
     }
     want = scale == SCALE_MATCH ? SCALE_MATCH : scale < 1 ? 1 : scale > SCALE_MAX ? SCALE_MAX : scale;
+    applied_want = want;
     S = want == SCALE_MATCH ? 2 : want;   /* match: set at the first present with a window */
     shown = show_window;
     shot_dir = getenv("GS_SHOT");

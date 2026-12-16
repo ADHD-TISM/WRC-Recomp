@@ -23,6 +23,7 @@ void gsgl_recheck_vsync(void);
 void gsgl_request_scale(int s);
 int gsgl_scale(void);
 int gsgl_scale_match(void);
+int gsgl_scale_pending(void);
 int gsgl_scale_max(void);
 void gs_present_again(void);
 int pad_menu_buttons(void); int pad_menu_buttons2(int b2[2]); int pad_owned_active(void);
@@ -104,8 +105,9 @@ static void value_text(int i, char *out, size_t n) {
     case IT_FULL: snprintf(out, n, "%s", gsgl_is_fullscreen() ? "On" : "Off"); break;
     case IT_VSYNC: snprintf(out, n, "%s", g_cfg.vsync ? "On" : "Off"); break;
     case IT_SCALE:
-        if (gsgl_scale_match()) snprintf(out, n, "Match screen (%dx)", gsgl_scale());
-        else snprintf(out, n, "%dx%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : "");
+        if (gsgl_scale_match() && gsgl_scale_pending()) snprintf(out, n, "Match screen, on resume");
+        else if (gsgl_scale_match()) snprintf(out, n, "Match screen (%dx)", gsgl_scale());
+        else snprintf(out, n, "%dx%s%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : "", gsgl_scale_pending() ? ", on resume" : "");
         break;
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "At 3D resolution" : "Original"); break;
     case IT_HUD: snprintf(out, n, "%s", g_cfg.hud_stretch ? "Stretch" : "Keep shape"); break;

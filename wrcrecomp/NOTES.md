@@ -931,3 +931,27 @@ name moved into launcher/game.json:
 - To publish: upload the commits and a vX.Y.Z tag to GitHub, run
   sh launcher/release.sh vX.Y.Z, attach the zip to the GitHub release, then
   add the repo in RecompLauncher.
+
+## Issue #3: 2x-4x look the same as 1x (2026-12-15)
+- Root cause: a scale chosen in the in-game menu was applied while the menu
+  had the game paused. apply_scale gives every target back to GS memory and
+  frees it; nothing redraws while paused, so the picture behind the menu was
+  shown from memory at 1x for every choice (1x, 2x ... 8x all identical).
+- Fix (gs_gl.c present_rect_): while g_menu_open the GS keeps the scale it
+  has (applied_want) and applies the new one when the game runs again; the
+  menu label says "4x, on resume" meanwhile (gsgl_scale_pending).
+- wrc.ini / RecompLauncher scale was fine: route at 1x vs 4x in a window,
+  both renderers, edge detail 1.66 -> 2.87 (window shots).
+- GS_SHOT_WINDOW=1 now also works on Vulkan (through the F9 path: PNGs in
+  screenshots\ of the run's folder).
+- Codex review, fixed: Match screen also holds while the menu is open (F11
+  there changed the window and applied at once); a GS_SHOT_WINDOW request a
+  rebuilt swapchain skipped is dropped, not taken by a later frame. Kept: the
+  first present after resume shows the old frame from memory (the one-frame
+  swap every scale change already had).
+- Checked: menu 1x -> 4x, then resume: every picture after resume byte-
+  identical to a run started at 4x (29 shots); label "4x, on resume". Route
+  shots identical to the build before (17/17, Vulkan and OpenGL).
+  shots/heapw3 no longer matches either build (frame 500 on): stale.
+  OpenGL no-window runs on this AMD driver can spin in the driver's DLL
+  teardown after the run ends (gdb: atio6axx), not ours.
