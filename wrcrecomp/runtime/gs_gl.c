@@ -1540,16 +1540,19 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
        (it asks how much of the sun shows first). The menus' additive letters and glows move with the rest. */
     extern volatile u64 g_flare_frame;
     if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return;
+    /* the scene's flat shapes (sky band, shadows): no texture, no depth written, far away; the map's ground has z 0 */
+    if (!st->tme && st->ztst == 1 && st->zmsk && v[0].z > 0.0f && v[0].z < 0.5f) return;
     /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line, the
-       pause menu's title bar); the scene's flat shadow shapes write no depth and lie far away */
-    if (st->tme || st->ztst != 1 || (st->zmsk && v[0].z < 0.5f)) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
+       pause menu's title bar) */
+    if (st->tme || st->ztst != 1) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
     if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
     if (st->ztst != 1 && st->zmsk && v[0].z < 0.5f) return;   /* dust and smoke: tested against the scene, not written; the HUD writes its depth */
     u32 per = st->prim == 2 ? 3 : 2;
     float cx = 0.5f * shown_w;
     float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
     int moved = 0, kept = 0;
-    /* a line of text moves as one, also without a panel behind it */
+    /* a line of text moves as one, also without a panel behind it.
+       shortcut: text over 48 lines high without a panel is split by letter; group the lines if a screen shows that */
     float line = -1.0f;
     if (st->tme && g_cfg.hud_edges) {
         float x0 = v[0].x, x1 = x0, y0 = v[0].y, y1 = y0;
