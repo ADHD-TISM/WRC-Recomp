@@ -425,7 +425,8 @@ static const char *fs_src =
     "}\n"
     /* A drawn picture (S x S samples a pixel) read with the linear filter. The GS blends neighbouring pixels; taken a
        whole pixel apart in the scaled picture, that showed everything twice (WRC copies each frame half a pixel off,
-       so half and half). Neighbouring samples are blended instead; where two rows go into one, those two. */
+       so half and half). Neighbouring samples are blended instead; where two rows go into one, those two (at odd S
+       q is at .5 already, at even S on a whole number). */
     "vec4 fetchp(ivec2 h) {\n"
     "  ivec2 c = ivec2(floor(vec2(h) / u_tmap.xy)), m = ivec2(u_tsize) - 1;\n"
     "  g_sub = h - c * ivec2(u_tmap.xy);\n"
@@ -434,7 +435,7 @@ static const char *fs_src =
     "  return fetch(c);\n"
     "}\n"
     "vec4 samplep(vec2 uv, vec2 w) {\n"
-    "  vec2 q = (uv - 0.5) * u_tmap.xy + 0.5 * step(vec2(1.5), w * u_tmap.xy); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);\n"
+    "  vec2 q = (uv - 0.5) * u_tmap.xy; q = mix(q, floor(q + 0.25) + 0.5, step(vec2(1.5), w * u_tmap.xy)); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);\n"
     "  return floor(mix(mix(fetchp(i), fetchp(i + ivec2(1, 0)), f.x), mix(fetchp(i + ivec2(0, 1)), fetchp(i + ivec2(1, 1)), f.x), f.y) + 0.01);\n"
     "}\n"
     "bool atest(float a) {\n"
@@ -1217,16 +1218,17 @@ static GLuint fbo_for(GLuint c, GLuint z) {
 static void fbo_forget(GLuint t) {
     for (int i = 0; i < nfbt; ) if (fbt[i].c == t || fbt[i].z == t) { glDeleteFramebuffers(1, &fbt[i].fbo); fbt[i] = fbt[--nfbt]; } else i++;
 }
+static void gl_errors_clear(void) { for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {} }   /* bounded: without a current context it reports one for ever */
 static dtex gl_dev_tex_new(int w, int h, int fmt) {
-    while (glGetError() != GL_NO_ERROR) {}   /* only this allocation's errors below */
+    gl_errors_clear();   /* only this allocation's errors below */
     GLuint t = fmt == DF_D32F ? new_tex(w, h, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT)
              : fmt == DF_RGBA32F ? new_tex(w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT) : new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
-    if (glGetError() != GL_NO_ERROR) { cglDeleteTextures(1, &t); LOG("gl: cannot make a %dx%d image\n", w, h); return 0; }
+    if (glGetError() != GL_NO_ERROR) { cglDeleteTextures(1, &t); static int told; if (told++ < 20) LOG("gl: cannot make a %dx%d image\n", w, h); return 0; }
     return t;
 }
 static void gl_dev_tex_free(dtex t) { if (!t) return; fbo_forget(t); cglDeleteTextures(1, &t); }
 static dtex gl_dev_tex_new_mips(int w, int h, int levels) {
-    while (glGetError() != GL_NO_ERROR) {}   /* only this allocation's errors below */
+    gl_errors_clear();   /* only this allocation's errors below */
     GLuint t = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);   /* bound */
     for (int l = 1; l < levels; l++) glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w >> l, h >> l, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     if (glGetError() != GL_NO_ERROR) { cglDeleteTextures(1, &t); return 0; }   /* out of memory: no half texture (Codex) */
@@ -1235,7 +1237,7 @@ static dtex gl_dev_tex_new_mips(int w, int h, int levels) {
     return t;
 }
 static int gl_dev_tex_upload_level(dtex t, int level, int w, int y, int rows, const u32 *pix) {
-    while (glGetError() != GL_NO_ERROR) {}
+    gl_errors_clear();
     cglBindTexture(GL_TEXTURE_2D, t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, level, 0, y, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, pix);
@@ -2461,7 +2463,7 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
  * PS2's 59.94 Hz while a 60 Hz monitor scans out at 60.00: the two drift, and
  * every ~16 s a frame is shown twice or skipped, plus uneven frame timing.
  * If the window's monitor runs at 60 Hz (or 120/180/240 Hz), swap with
- * interval refresh/60 and let SwapBuffers pace the game (pace() in kernel.c
+ * interval refresh/60 (OpenGL; Vulkan shows each picture once) and let SwapBuffers pace the game (pace() in kernel.c
  * then does not sleep). Other refresh rates, a hidden window, turbo or
  * NO_VSYNC=1 keep the timer pacing with vsync off. Checked again every 120
  * presents, so moving the window to another monitor switches mode. */

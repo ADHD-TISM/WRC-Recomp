@@ -35,7 +35,7 @@
   ["filter", "smooth", "How the picture is scaled to the window: smooth, nearest, bilinear, sharp (sharp bilinear), fsr (FSR 1) or fxaa (smooths jagged edges)"],
   ["layers_2d", "native", "Menus, HUD and movies: native = at the PS2 resolution, scaled = at the 3D resolution"],
   ["hud_shape", "keep", "Wide pictures (21:9, 32:9): keep = the HUD, menus and movies keep their shape, stretch = they widen with the picture"],
-  ["vsync", "1", "1 = show frames in step with a 60 or 120 Hz screen"],
+  ["vsync", "1", "1 = show frames in step with a 60, 120, 180 or 240 Hz screen"],
   ["skip_intro", "after_first", "Intro movie: after_first = plays on the first launch, then skipped; always = skipped; never = plays (the logos always show)"],
   ["volume", "100", "Game sound volume in percent"],
   ["gamepad", "1", "1 = use the first gamepad (Xbox, PlayStation, Switch and others) as well as the keyboard"],
@@ -144,7 +144,7 @@
    },
    {
     "id": "vsync", "label": "V-Sync", "group": "Picture",
-    "help": "Shows frames in step with a 60 or 120 Hz screen, which is smoother.",
+    "help": "Shows frames in step with a 60, 120, 180 or 240 Hz screen, which is smoother.",
     "choices": [
      { "label": "On", "set": { "vsync": "1" } },
      { "label": "Off", "set": { "vsync": "0" } }

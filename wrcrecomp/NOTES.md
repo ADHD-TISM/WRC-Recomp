@@ -1044,9 +1044,10 @@ name moved into launcher/game.json:
   frame (fb 700, 448 lines) to the display (fb 0) with the linear filter and equal coordinates, so the GS blends each
   pixel half and half with its left neighbour. samplel() took that neighbour S samples away in the scaled picture, so
   everything showed twice, 10 screen pixels apart at 32:9, 5120 wide. A drawn picture read flat (FST) with the linear
-  filter now blends neighbouring samples; where 2 rows go into 1, those 2. The half-size copies of the distance blur
+  filter now blends neighbouring samples; where 2 rows go into 1, those 2, at odd and even S (review: a first version
+  read one row of two at 3x, 5x and 7x). The half-size copies of the distance blur
   take the same path, so far scenery is sharper above 1x.
-  Checked: 1x identical to before (17 pictures), Vulkan = OpenGL at 1x and 3x; 7x at 32:9 13.0 ms before, 13.1-13.3
+  Checked: 1x identical to before (17 pictures), Vulkan = OpenGL at 1x, 3x and 7x; 7x at 32:9 13.0 ms before, 13.1-13.3
   after. The 3x reference pictures (shots/heapw3) are from before this: new ones in shots/heapw3_2026-12-23.
 - Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 21:9 and 32:9 loses columns; "At 3D
   resolution" does not (branch hud-squeeze-snap has a fix).

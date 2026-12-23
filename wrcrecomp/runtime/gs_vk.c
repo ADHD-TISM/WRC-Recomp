@@ -114,7 +114,8 @@ static VkFormat plain_format(VkPhysicalDevice pd, VkSurfaceKHR s) {
 static int fail_present(void) { const char *e = getenv("VK_FAIL_PRESENT"); return e ? atoi(e) : 0; }   /* tests: 1 no card can show a window, 2 the game's window cannot be used, 3 its surface is lost once */
 
 /* The first card in Windows' order that can show a window (tried on a small hidden one; the game's is made later).
-   Cards Windows does not list come after: discrete, integrated, others, then the most memory. Drawing on the
+   One card listed twice (a layered driver): the first, as the loader puts the real one there. Cards Windows does
+   not list come after: discrete, integrated, others, then the most memory. Drawing on the
    processor comes last. Not the first card Vulkan lists: NVIDIA's driver layer moves its card to the front for a
    program named wrc.exe (another game's profile). */
 static int pick_device(void) {
@@ -147,7 +148,7 @@ static int pick_device(void) {
             for (int i = nl - 1; i >= 0 && id.deviceLUIDValid; i--) if (!memcmp(id.deviceLUID, &luid[i], sizeof luid[i])) rank = i;
         }
         LOG("vk: found %s, %llu MB, rank %d%s\n", pr.deviceName, (unsigned long long)(mem >> 20), rank, fam < 0 ? ": cannot show a window" : "");
-        if (fam >= 0 && (rank < best || (rank == best && mem > best_mem))) { best = rank; best_mem = mem; vkc.phys = pd[d]; vkc.qfam = (uint32_t)fam; }
+        if (fam >= 0 && (rank < best || (rank == best && rank >= 20 && mem > best_mem))) { best = rank; best_mem = mem; vkc.phys = pd[d]; vkc.qfam = (uint32_t)fam; }
     }
     if (s) vkDestroySurfaceKHR(vkc.inst, s, NULL);
     if (w) DestroyWindow(w);
@@ -251,8 +252,8 @@ out:
  * picture of the window's client size (RGBA, rows bottom-up as glReadPixels
  * gives them) comes in through gsvk_present_pixels, is copied into an R8G8B8A8
  * image and blitted (flipped, format converted) into the swapchain image.
- * FIFO when paced by vsync (the picture is presented `repeat` times for an
- * interval of refresh/60, as wglSwapInterval did), IMMEDIATE otherwise. */
+ * FIFO when paced by vsync (this bridge presents the picture `repeat` times for
+ * an interval of refresh/60, as wglSwapInterval did; vkd_present once), IMMEDIATE otherwise. */
 static HWND vk_wnd;
 static VkSurfaceKHR surf; static VkSwapchainKHR swap; static VkImage simg[16]; static uint32_t nimg;
 static VkFormat sfmt; static VkExtent2D sext; static VkPresentModeKHR pmode_now; static int want_fifo;   /* 0 until choose_vsync (gs_gl.c) asks for vsync pacing */

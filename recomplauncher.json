@@ -399,7 +399,7 @@
       "id": "vsync",
       "label": "V-Sync",
       "group": "Picture",
-      "help": "Shows frames in step with a 60 or 120 Hz screen, which is smoother.",
+      "help": "Shows frames in step with a 60, 120, 180 or 240 Hz screen, which is smoother.",
       "choices": [
         {
           "label": "On",

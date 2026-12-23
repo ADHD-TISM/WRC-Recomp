@@ -85,7 +85,7 @@ vec4 fetchp(ivec2 h) {
   return fetch(c);
 }
 vec4 samplep(vec2 uv, vec2 w) {
-  vec2 q = (uv - 0.5) * u_tmap.xy + 0.5 * step(vec2(1.5), w * u_tmap.xy); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);
+  vec2 q = (uv - 0.5) * u_tmap.xy; q = mix(q, floor(q + 0.25) + 0.5, step(vec2(1.5), w * u_tmap.xy)); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);
   return floor(mix(mix(fetchp(i), fetchp(i + ivec2(1, 0)), f.x), mix(fetchp(i + ivec2(0, 1)), fetchp(i + ivec2(1, 1)), f.x), f.y) + 0.01);
 }
 bool atest(float a) {
