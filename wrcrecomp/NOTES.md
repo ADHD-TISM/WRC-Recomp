@@ -1062,8 +1062,10 @@ name moved into launcher/game.json:
   texture, no depth write, z above 0 and at most 0.0011; Q does not tell, it is 1 right after the clear). They were
   squeezed with the HUD: v0.1.10 shows a brown smear in the sky at the far left at 32:9 in places. The pause menu's
   title bar is told apart by its depth, 0.998.
-- Checked on the final build at 32:9, edges: a whole stage, split times, results, both replay cameras; split screen with
-  "return to track"; race into pause picture by picture, also with centre; 4:3 equals the reference on Vulkan and OpenGL
-  (17 of 17). On the build before the flat shapes went by depth: 16:9 and 21:9 in a race; the record time in 1003
-  pictures in a row and both players' gear in 703; Vulkan against OpenGL at 32:9 (equal but for the sun's flare, which
-  differs by as much in v0.1.10). Not looked at: other stages, championship screens, most in-race messages.
+- The map's grey ground is squeezed with the map. It is 512 lines high and was taken for a screen clear, so it stayed
+  118 wide at the far left (v0.1.10 too). Told apart by the clip window: only the map draws inside one.
+- Checked on the final build, edges: 16:9 and 21:9 in a race; at 32:9 a whole stage, split times, results, both replay
+  cameras, split screen with "return to track", race into pause picture by picture (also with centre); 4:3 equals the
+  reference on Vulkan and OpenGL (17 of 17). On earlier builds of this work: the record time in 1003 pictures in a row
+  and both players' gear in 703; Vulkan against OpenGL at 32:9 (equal but for the sun's flare, which differs by as much
+  in v0.1.10). Not looked at: other stages, championship screens, most in-race messages.

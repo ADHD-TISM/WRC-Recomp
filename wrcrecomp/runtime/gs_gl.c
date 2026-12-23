@@ -1551,6 +1551,8 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
     float cx = 0.5f * shown_w;
     float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
     int moved = 0, kept = 0;
+    /* a HUD window that clips what it draws (the map); its ground is taller than the picture but no screen clear */
+    int window = (u32)st->scx1 < shown_w && (st->scx0 > 0 || (u32)st->scx1 + 1 < shown_w);
     /* a line of text moves as one, also without a panel behind it.
        shortcut: text over 48 lines high without a panel is split by letter; group the lines if a screen shows that */
     float line = -1.0f;
@@ -1564,7 +1566,7 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
         for (u32 j = 1; j < per; j++) {
             x0 = fminf(x0, v[i + j].x); x1 = fmaxf(x1, v[i + j].x); y0 = fminf(y0, v[i + j].y); y1 = fmaxf(y1, v[i + j].y);
         }
-        if (x1 - x0 >= 0.97f * shown_w || (!st->tme && y1 - y0 >= 0.97f * view_h)) {
+        if (x1 - x0 >= 0.97f * shown_w || (!st->tme && !window && y1 - y0 >= 0.97f * view_h)) {
             if (!st->tme && !st->abe && !st->zmsk && v[i].z == 0.0f) n_panels = hud_live = 0;   /* the game clears depth: a new picture starts */
             kept = 1; continue;
         }
@@ -1572,8 +1574,7 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
         for (u32 j = 0; j < per; j++) v[i + j].x = cx + (v[i + j].x - cx) * k;
         moved = 1;
     }
-    /* a HUD window that clips what it draws (the map) moves with it */
-    if (moved && !kept && (u32)st->scx1 < shown_w && (st->scx0 > 0 || (u32)st->scx1 + 1 < shown_w)) {
+    if (moved && !kept && window) {   /* the window moves with what it holds */
         st->scx0 = (u16)floorf(cx + ((float)st->scx0 - cx) * k);
         st->scx1 = (u16)(ceilf(cx + ((float)st->scx1 + 1.0f - cx) * k) - 1.0f);
     }
