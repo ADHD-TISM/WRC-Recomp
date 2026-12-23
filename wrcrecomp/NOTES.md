@@ -1054,12 +1054,15 @@ name moved into launcher/game.json:
 
 ## v0.1.11 (in progress)
 - HUD position (hud_position = centre | edges, menu and launcher; gs_gl.c hud_anchor): in wide pictures a squeezed piece
-  is held at the middle, or at the side it stands on: left of x 150 (progress bar, map), right of 340 (times, rev
-  counter), else the middle (corner arrows). A piece on a panel drawn before it goes with the panel (the replay's button
-  bar). Pause menu and results have no 3D drawn in their picture and stay in the middle. "A picture" starts where the
-  game clears colour and depth, not at a present: presents fall in the middle of one.
+  is held at the middle, or at the side it stands on: left of x 150 (progress bar, map, place), right of 340 (times, rev
+  counter, gear), else the middle (corner arrows, messages). A line of text moves as one, and a piece on a panel drawn
+  before it goes with the panel (the replay's button bar). Pause menu and results have no 3D drawn in their picture and
+  stay in the middle. "A picture" starts where the game clears depth to 0, not at a present: presents fall in the middle.
 - Not HUD any more: dust and smoke (depth tested, not written) and the scene's flat shadow shapes (perspective, no depth
-  write). They were squeezed with the HUD: v0.1.10 shows a brown smear in the sky at the far left at 32:9 in places.
-- Checked: a whole stage, split times, results, both replay cameras and the pause at 32:9; 16:9 and 21:9 in a race; every
-  picture from race into pause; 4:3 equals the reference (17 of 17); Vulkan = OpenGL but for the sun's flare.
-  Not looked at: split screen, cockpit messages other than split times, other stages.
+  write, far away). They were squeezed with the HUD: v0.1.10 shows a brown smear in the sky at the far left at 32:9 in
+  places. The pause menu's title bar has a left-over Q too: told apart by its depth (0.998 against 0.0011 at most).
+- Checked on the final build at 32:9, edges: a whole stage, split times, results, both replay cameras; split screen with
+  "return to track"; race into pause picture by picture, also with centre; the record time in 1003 pictures in a row and
+  both players' gear in 703. 4:3 equals the reference on Vulkan and OpenGL (17 of 17). 16:9 and 21:9 in a race, and
+  Vulkan against OpenGL at 32:9 (equal but for the sun's flare), on the build before the last changes.
+  Not looked at: other stages, championship screens, most in-race messages.

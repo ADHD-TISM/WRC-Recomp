@@ -1498,7 +1498,7 @@ static int drew_3d, video_blocks;          /* this frame: perspective drawing; 1
 static int presents_without_3d = 99;
 static int video_shape = 1;                /* the start: logos and films */
 static int scene_3d(void) { return drew_3d || !video_shape; }
-static int n_panels, hud_live;             /* hud_anchor: since the game last cleared its picture; a present can fall in the middle of one */
+static int n_panels, hud_live;             /* hud_anchor: since the game last cleared depth; a present can fall in the middle of one */
 static void shape_present(void) {
     if (drew_3d) { presents_without_3d = 0; video_shape = 0; }
     else {
@@ -1540,25 +1540,32 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
        (it asks how much of the sun shows first). The menus' additive letters and glows move with the rest. */
     extern volatile u64 g_flare_frame;
     if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return;
-    /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line, which writes
-       depth like all of the HUD; the scene's flat shadow shapes do not) */
-    if (st->tme || st->ztst != 1 || st->zmsk) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
+    /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line, the
+       pause menu's title bar); the scene's flat shadow shapes write no depth and lie far away */
+    if (st->tme || st->ztst != 1 || (st->zmsk && v[0].z < 0.5f)) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
     if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
     if (st->ztst != 1 && st->zmsk && v[0].z < 0.5f) return;   /* dust and smoke: tested against the scene, not written; the HUD writes its depth */
     u32 per = st->prim == 2 ? 3 : 2;
     float cx = 0.5f * shown_w;
     float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
     int moved = 0, kept = 0;
+    /* a line of text moves as one, also without a panel behind it */
+    float line = -1.0f;
+    if (st->tme && g_cfg.hud_edges) {
+        float x0 = v[0].x, x1 = x0, y0 = v[0].y, y1 = y0;
+        for (u32 i = 1; i < n; i++) { x0 = fminf(x0, v[i].x); x1 = fmaxf(x1, v[i].x); y0 = fminf(y0, v[i].y); y1 = fmaxf(y1, v[i].y); }
+        if (y1 - y0 <= 48 && x1 - x0 < 0.97f * shown_w) line = hud_anchor(x0, x1, y0, y1);
+    }
     for (u32 i = 0; i + per <= n; i += per) {   /* piece by piece: one batch holds text and full-width bars */
         float x0 = v[i].x, x1 = v[i].x, y0 = v[i].y, y1 = v[i].y;
         for (u32 j = 1; j < per; j++) {
             x0 = fminf(x0, v[i + j].x); x1 = fmaxf(x1, v[i + j].x); y0 = fminf(y0, v[i + j].y); y1 = fmaxf(y1, v[i + j].y);
         }
         if (x1 - x0 >= 0.97f * shown_w || (!st->tme && y1 - y0 >= 0.97f * view_h)) {
-            if (!st->tme && !st->abe && !st->zmsk && v[i].z == 0.0f) n_panels = hud_live = 0;   /* picture and depth cleared: a new one starts */
+            if (!st->tme && !st->abe && !st->zmsk && v[i].z == 0.0f) n_panels = hud_live = 0;   /* the game clears depth: a new picture starts */
             kept = 1; continue;
         }
-        cx = hud_anchor(x0, x1, y0, y1);
+        cx = line >= 0 ? line : hud_anchor(x0, x1, y0, y1);
         for (u32 j = 0; j < per; j++) v[i + j].x = cx + (v[i + j].x - cx) * k;
         moved = 1;
     }
@@ -1643,7 +1650,7 @@ static void gsgl_flush_(void) {
         static int once; if (!once++) LOG("gs: draw to frame psm %x not supported\n", st.fpsm);
         return;
     }
-    if (!drew_3d && st.tme && (st.prim == 2 || st.prim == 0 || st.prim == 1))
+    if (!(drew_3d && hud_live) && st.tme && (st.prim == 2 || st.prim == 0 || st.prim == 1))
         for (u32 i = 0; i < n; i++) if (vb[i].q != 1.0f) { drew_3d = hud_live = 1; break; }
     {   /* HUD and menus keep their shape at wide screens (squeeze_hud). First: the culling, the rows and the 1x
            snap below must see where the pieces end up (Codex) */
