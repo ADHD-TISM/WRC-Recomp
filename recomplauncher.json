@@ -396,6 +396,29 @@
       }
     },
     {
+      "id": "hud_position",
+      "label": "HUD position",
+      "group": "Picture",
+      "help": "Wide pictures with HUD shape on Keep shape: the race HUD in the middle of the picture, or at the sides of the screen.",
+      "choices": [
+        {
+          "label": "Centre",
+          "set": {
+            "hud_position": "centre"
+          }
+        },
+        {
+          "label": "Screen edges",
+          "set": {
+            "hud_position": "edges"
+          }
+        }
+      ],
+      "defaults": {
+        "hud_position": "centre"
+      }
+    },
+    {
       "id": "vsync",
       "label": "V-Sync",
       "group": "Picture",

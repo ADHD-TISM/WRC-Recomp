@@ -1498,6 +1498,7 @@ static int drew_3d, video_blocks;          /* this frame: perspective drawing; 1
 static int presents_without_3d = 99;
 static int video_shape = 1;                /* the start: logos and films */
 static int scene_3d(void) { return drew_3d || !video_shape; }
+static int n_panels, hud_live;             /* hud_anchor: since the game last cleared its picture; a present can fall in the middle of one */
 static void shape_present(void) {
     if (drew_3d) { presents_without_3d = 0; video_shape = 0; }
     else {
@@ -1517,15 +1518,33 @@ static float hud_factor(void) {
     int an, ad; ws_aspect(ws_active(), &an, &ad);
     return (4.0f * ad) / (3.0f * an);
 }
+/* Where a HUD piece is held while it is squeezed: the middle of the picture, or with hud_position = edges the side it
+ * stands on. WRC's race HUD has the progress bar and the map left of x 150, the corner arrows in the middle, the times
+ * and the rev counter right of 340. A piece on a panel drawn before it goes with the panel (the replay's button bar
+ * runs from 128 to 512). Pause menu and results stand over a frozen scene, without 3D: in the middle. */
+static struct { float x0, x1, y0, y1, at; } panels[64];
+static float hud_anchor(float x0, float x1, float y0, float y1) {
+    float w = (float)shown_w, mid = 0.5f * (x0 + x1);
+    if (!g_cfg.hud_edges || !hud_live) return 0.5f * w;
+    for (int i = 0; i < n_panels; i++)
+        if (x0 >= panels[i].x0 - 4 && x1 <= panels[i].x1 + 4 && y0 >= panels[i].y0 - 8 && y1 <= panels[i].y1 + 8) return panels[i].at;
+    float at = mid < 150.0f / 512 * w ? 0.0f : mid > 340.0f / 512 * w ? w : 0.5f * w;
+    if (x1 - x0 >= 60.0f / 512 * w && n_panels < 64) {
+        panels[n_panels].x0 = x0; panels[n_panels].x1 = x1; panels[n_panels].y0 = y0; panels[n_panels].y1 = y1; panels[n_panels++].at = at;
+    }
+    return at;
+}
 static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float k) {
     if ((st->prim != 1 && st->prim != 2) || width != shown_w) return;
     /* the sun's flare sits on a point of the 3D view: additive pieces stay while the game is drawing one
        (it asks how much of the sun shows first). The menus' additive letters and glows move with the rest. */
     extern volatile u64 g_flare_frame;
     if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return;
-    /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line) */
-    if (st->tme || st->ztst != 1) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
+    /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line, which writes
+       depth like all of the HUD; the scene's flat shadow shapes do not) */
+    if (st->tme || st->ztst != 1 || st->zmsk) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
     if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
+    if (st->ztst != 1 && st->zmsk && v[0].z < 0.5f) return;   /* dust and smoke: tested against the scene, not written; the HUD writes its depth */
     u32 per = st->prim == 2 ? 3 : 2;
     float cx = 0.5f * shown_w;
     float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
@@ -1535,7 +1554,11 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
         for (u32 j = 1; j < per; j++) {
             x0 = fminf(x0, v[i + j].x); x1 = fmaxf(x1, v[i + j].x); y0 = fminf(y0, v[i + j].y); y1 = fmaxf(y1, v[i + j].y);
         }
-        if (x1 - x0 >= 0.97f * shown_w || (!st->tme && y1 - y0 >= 0.97f * view_h)) { kept = 1; continue; }
+        if (x1 - x0 >= 0.97f * shown_w || (!st->tme && y1 - y0 >= 0.97f * view_h)) {
+            if (!st->tme && !st->abe && !st->zmsk && v[i].z == 0.0f) n_panels = hud_live = 0;   /* picture and depth cleared: a new one starts */
+            kept = 1; continue;
+        }
+        cx = hud_anchor(x0, x1, y0, y1);
         for (u32 j = 0; j < per; j++) v[i + j].x = cx + (v[i + j].x - cx) * k;
         moved = 1;
     }
@@ -1621,7 +1644,7 @@ static void gsgl_flush_(void) {
         return;
     }
     if (!drew_3d && st.tme && (st.prim == 2 || st.prim == 0 || st.prim == 1))
-        for (u32 i = 0; i < n; i++) if (vb[i].q != 1.0f) { drew_3d = 1; break; }
+        for (u32 i = 0; i < n; i++) if (vb[i].q != 1.0f) { drew_3d = hud_live = 1; break; }
     {   /* HUD and menus keep their shape at wide screens (squeeze_hud). First: the culling, the rows and the 1x
            snap below must see where the pieces end up (Codex) */
         float k = hud_factor(); u32 ty;

@@ -146,6 +146,7 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "texture_dump")) g_cfg.texture_dump = as_bool(v);
     else if (!_stricmp(k, "texture_pack")) g_cfg.texture_pack = as_bool(v);
     else if (!_stricmp(k, "texture_memory")) number(v, 64, 8192, &g_cfg.texture_memory);
+    else if (!_stricmp(k, "hud_position")) g_cfg.hud_edges = !_stricmp(v, "edges");
     else if (!_stricmp(k, "hud_shape")) g_cfg.hud_stretch = !_stricmp(v, "stretch");
     else if (!_stricmp(k, "vsync")) g_cfg.vsync = as_bool(v);
     else if (!_stricmp(k, "renderer")) g_cfg.vulkan = !_stricmp(v, "vulkan");
