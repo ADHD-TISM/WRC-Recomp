@@ -320,7 +320,7 @@ static void put_entry(u8 *a, const char *name, const struct _stat64 *st, int dir
 static int list_dir(int port, const char *path, int maxent, u8 *out) {
     char dirpart[1024], pat[256];
     const char *sl = strrchr(path, '/');
-    if (sl) { size_t l = (size_t)(sl - path); memcpy(dirpart, path, l); dirpart[l] = 0; if (!l) strcpy(dirpart, "/"); snprintf(pat, sizeof pat, "%s", sl + 1); }
+    if (sl) { size_t l = (size_t)(sl - path); if (l >= sizeof dirpart) return 0; memcpy(dirpart, path, l); dirpart[l] = 0; if (!l) strcpy(dirpart, "/"); snprintf(pat, sizeof pat, "%s", sl + 1); }
     else { strcpy(dirpart, cwd[port & 1]); snprintf(pat, sizeof pat, "%s", path); }
     char hd[2048]; host_path(port, dirpart, hd, sizeof hd);
     int n = 0, root = !strcmp(dirpart, "/") || !dirpart[0];
@@ -494,7 +494,7 @@ void mc_rpc(u32 fn, u8 *b) {
     case 5: { u32 k = rd(b, 0), n = rd(b, 12), dst = rd(b, 24), res = rd(b, 28);   /* Read */
         if (res) { mw32(res, 0); mw32(res + 4, 0); }
         if (k >= 32 || !fds[k]) { r = -4; break; }
-        u8 *tmp = malloc(n ? n : 1); size_t got = fread(tmp, 1, n, fds[k]);
+        u8 *tmp = malloc(n ? n : 1); if (!tmp) { r = DENIED; break; } size_t got = fread(tmp, 1, n, fds[k]);
         for (size_t i = 0; i < got; i++) mw8(dst + (u32)i, tmp[i]);
         free(tmp); r = (int)got; break; }
     case 6: { u32 k = rd(b, 0), head = rd(b, 20), body = rd(b, 12), src = rd(b, 24);   /* Write */
@@ -503,8 +503,8 @@ void mc_rpc(u32 fn, u8 *b) {
         if (head || (body && src)) fd_dirty[k] = 1;
         size_t put = fwrite(b + 32, 1, head, fds[k]);
         if (body && src) {
-            u8 *tmp = malloc(body); for (u32 i = 0; i < body; i++) tmp[i] = mr8(src + i);
-            put += fwrite(tmp, 1, body, fds[k]); free(tmp);
+            u8 *tmp = malloc(body);   /* none: a short write below, so the old save stays */
+            if (tmp) { for (u32 i = 0; i < body; i++) tmp[i] = mr8(src + i); put += fwrite(tmp, 1, body, fds[k]); free(tmp); }
         }
         /* flush now: buffered data that cannot be written only fails later, at close */
         if (put < (size_t)head + (src ? body : 0) || fflush(fds[k])) { r = FULL; fd_bad[k] = 1; LOG("mc: write failed (host disk full?), reported as card full\n"); break; }

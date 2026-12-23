@@ -8,6 +8,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #define VK_USE_PLATFORM_WIN32_KHR
+#define COBJMACROS
+#include <dxgi1_6.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 #include "vulkan/vulkan_win32.h"
 #include "rt.h"
 #include "config.h"
+#include "gsdev.h"
 #include "gs_vk_spv.h"
 extern volatile LONG g_shot_request;
 void screenshot_save(uint32_t *pix, int w, int h, int bgra, int flip);
@@ -68,30 +71,91 @@ void vk_image_barrier(VkCommandBuffer c, VkImage img, VkImageLayout from, VkImag
     vkCmdPipelineBarrier(c, ss, ds, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
-/* the discrete GPU if there is one, with a graphics queue (presenting is checked when the window moves here) */
+/* Windows' order of the cards for this program, best first: by speed, or by low power if the player chose that for it
+   (Settings > Display > Graphics). Returns how many; 0 before Windows 10 1803 */
+static int windows_order(LUID *luid, int max) {
+    wchar_t exe[1024], v[256]; DWORD n = sizeof v; DXGI_GPU_PREFERENCE pref = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+    if (GetModuleFileNameW(NULL, exe, 1024) &&
+        !RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", exe, RRF_RT_REG_SZ, NULL, v, &n)) {
+        const wchar_t *p = wcsstr(v, L"GpuPreference="); int c = p ? _wtoi(p + 14) : 0;
+        if (c == 1) pref = DXGI_GPU_PREFERENCE_MINIMUM_POWER;
+        else if (c > 2) pref = DXGI_GPU_PREFERENCE_UNSPECIFIED;   /* one certain card (Windows 11): Windows' own order */
+        if (c) LOG("vk: Windows' graphics settings have a choice for this program (%d)\n", c);
+    }
+    static const GUID iid_f = { 0xc1b6694f, 0xff09, 0x44a9, { 0xb0, 0x3c, 0x77, 0x90, 0x0a, 0x0a, 0x1d, 0x17 } };   /* IDXGIFactory6 */
+    static const GUID iid_a = { 0x29038f61, 0x3839, 0x4626, { 0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05 } };   /* IDXGIAdapter1 */
+    HMODULE lib = LoadLibraryA("dxgi.dll"); IDXGIFactory6 *f = NULL; IDXGIAdapter1 *a = NULL; DXGI_ADAPTER_DESC1 d; int k = 0;
+    HRESULT (WINAPI *make)(REFIID, void **) = lib ? (HRESULT (WINAPI *)(REFIID, void **))(void *)GetProcAddress(lib, "CreateDXGIFactory1") : NULL;
+    if (!make || FAILED(make(&iid_f, (void **)&f))) return 0;
+    for (UINT i = 0; k < max && SUCCEEDED(IDXGIFactory6_EnumAdapterByGpuPreference(f, i, pref, &iid_a, (void **)&a)); i++) {
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(a, &d))) luid[k++] = d.AdapterLuid;
+        IDXGIAdapter1_Release(a);
+    }
+    IDXGIFactory6_Release(f);
+    return k;
+}
+
+static VkSurfaceKHR make_surface(HWND w) {
+    PFN_vkCreateWin32SurfaceKHR mk = (PFN_vkCreateWin32SurfaceKHR)gipa(vkc.inst, "vkCreateWin32SurfaceKHR"); VkSurfaceKHR s = VK_NULL_HANDLE;
+    VkWin32SurfaceCreateInfoKHR si = { .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, .hinstance = GetModuleHandleA(NULL), .hwnd = w };
+    return mk && mk(vkc.inst, &si, NULL, &s) == VK_SUCCESS ? s : VK_NULL_HANDLE;
+}
+/* the plain 8-bit format a card shows on a surface (undefined: none) */
+static VkFormat plain_format(VkPhysicalDevice pd, VkSurfaceKHR s) {
+    uint32_t nf = 0; VkSurfaceFormatKHR sf[64]; VkFormat found = VK_FORMAT_UNDEFINED;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(pd, s, &nf, NULL); if (nf > 64) nf = 64;
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(pd, s, &nf, sf) < 0) return VK_FORMAT_UNDEFINED;
+    for (uint32_t k = 0; k < nf; k++) if (sf[k].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        if (sf[k].format == VK_FORMAT_B8G8R8A8_UNORM) return sf[k].format;
+        if (sf[k].format == VK_FORMAT_R8G8B8A8_UNORM) found = sf[k].format;
+    }
+    return found;
+}
+static int fail_present(void) { const char *e = getenv("VK_FAIL_PRESENT"); return e ? atoi(e) : 0; }   /* tests: 1 no card can show a window, 2 the game's window cannot be used, 3 its surface is lost once */
+
+/* The first card in Windows' order that can show a window (tried on a small hidden one; the game's is made later).
+   Cards Windows does not list come after: discrete, integrated, others, then the most memory. Drawing on the
+   processor comes last. Not the first card Vulkan lists: NVIDIA's driver layer moves its card to the front for a
+   program named wrc.exe (another game's profile). */
 static int pick_device(void) {
     uint32_t n = 0; VkPhysicalDevice pd[16];
     vkEnumeratePhysicalDevices(vkc.inst, &n, NULL);
     if (n > 16) n = 16;
     if (!n || vkEnumeratePhysicalDevices(vkc.inst, &n, pd) < 0) { LOG("vk: no graphics device\n"); return 0; }
-    int best = -1;
-    for (uint32_t d = 0; d < n; d++) {
-        VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(pd[d], &pr);
+    PFN_vkGetPhysicalDeviceProperties2 props2 = (PFN_vkGetPhysicalDeviceProperties2)gipa(vkc.inst, "vkGetPhysicalDeviceProperties2");
+    LUID luid[16]; int nl = props2 ? windows_order(luid, 16) : 0, best = 99; VkDeviceSize best_mem = 0; VkPhysicalDeviceProperties pr;
+    HWND w = CreateWindowA("STATIC", "", WS_POPUP, 0, 0, 64, 64, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    VkSurfaceKHR s = w ? make_surface(w) : VK_NULL_HANDLE;
+    for (uint32_t d = 0; d < n && s; d++) {
+        vkGetPhysicalDeviceProperties(pd[d], &pr);
         uint32_t nq = 0; VkQueueFamilyProperties qp[16];
         vkGetPhysicalDeviceQueueFamilyProperties(pd[d], &nq, NULL);
         if (nq > 16) nq = 16;
         vkGetPhysicalDeviceQueueFamilyProperties(pd[d], &nq, qp);
         int fam = -1;
-        for (uint32_t q = 0; q < nq && fam < 0; q++) if (qp[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) fam = (int)q;
-        if (fam < 0) continue;
-        int score = pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
-        if (score > best) {
-            best = score; vkc.phys = pd[d]; vkc.qfam = (uint32_t)fam;
-            LOG("vk: %s (Vulkan %u.%u.%u, driver %08x)\n", pr.deviceName, VK_API_VERSION_MAJOR(pr.apiVersion), VK_API_VERSION_MINOR(pr.apiVersion),
-                VK_API_VERSION_PATCH(pr.apiVersion), pr.driverVersion);
+        for (uint32_t q = 0; q < nq && fam < 0; q++) {
+            VkBool32 shows = VK_FALSE;
+            if ((qp[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) && vkGetPhysicalDeviceSurfaceSupportKHR(pd[d], q, s, &shows) == VK_SUCCESS && shows) fam = (int)q;
         }
+        if (fam >= 0 && (plain_format(pd[d], s) == VK_FORMAT_UNDEFINED || fail_present() == 1)) fam = -1;
+        VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd[d], &mp); VkDeviceSize mem = 0;
+        for (uint32_t h = 0; h < mp.memoryHeapCount; h++) if ((mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[h].size > mem) mem = mp.memoryHeaps[h].size;
+        int rank = pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 40 : pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 20 : pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 21 : 22;
+        if (nl && rank < 40) {
+            VkPhysicalDeviceIDProperties id = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES };
+            VkPhysicalDeviceProperties2 p2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &id }; props2(pd[d], &p2);
+            for (int i = nl - 1; i >= 0 && id.deviceLUIDValid; i--) if (!memcmp(id.deviceLUID, &luid[i], sizeof luid[i])) rank = i;
+        }
+        LOG("vk: found %s, %llu MB, rank %d%s\n", pr.deviceName, (unsigned long long)(mem >> 20), rank, fam < 0 ? ": cannot show a window" : "");
+        if (fam >= 0 && (rank < best || (rank == best && mem > best_mem))) { best = rank; best_mem = mem; vkc.phys = pd[d]; vkc.qfam = (uint32_t)fam; }
     }
-    return best >= 0;
+    if (s) vkDestroySurfaceKHR(vkc.inst, s, NULL);
+    if (w) DestroyWindow(w);
+    if (best == 99) { LOG("vk: no card can show a window with Vulkan: OpenGL draws\n"); return 0; }
+    vkGetPhysicalDeviceProperties(vkc.phys, &pr);
+    LOG("vk: %s (Vulkan %u.%u.%u, driver %08x)\n", pr.deviceName, VK_API_VERSION_MAJOR(pr.apiVersion), VK_API_VERSION_MINOR(pr.apiVersion),
+        VK_API_VERSION_PATCH(pr.apiVersion), pr.driverVersion);
+    return 1;
 }
 
 /* draw one triangle covering a 64x64 RGBA8 image in the push-constant colour, copy it back, check every pixel */
@@ -160,11 +224,12 @@ static int self_test(void) {
     vkEndCommandBuffer(cb);
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb };
     if (vkQueueSubmit(vkc.queue, 1, &si, fence) != VK_SUCCESS || vkWaitForFences(vkc.dev, 1, &fence, VK_TRUE, 2000000000ull) != VK_SUCCESS) goto out;
-    {   /* 1, 0.5, 0.25, 1 in UNORM8: 255, 128, 64, 255 (0.5 * 255 rounds to 128) */
-        const uint32_t want = 0xff4080ffu, *p = rmap; uint32_t bad = 0;
-        for (uint32_t i = 0; i < W * H; i++) if (p[i] != want) bad++;
-        if (bad) LOG("vk: self-test: %u of %u pixels wrong (first %08x, want %08x)\n", bad, W * H, p[0], want);
-        else ok = 1;
+    {   /* 1, 0.5, 0.25, 1 in UNORM8: 255, 127.5, 64, 255. Vulkan lets a card round 127.5 either way: AMD gives 128, a
+           GTX 1080 127. So 1 off is right, and more is a fault */
+        static const uint8_t want[4] = { 255, 128, 64, 255 }; const uint8_t *p = rmap; int off = 0;
+        for (uint32_t i = 0; i < W * H * 4; i++) { int e = abs(p[i] - want[i & 3]); if (e > off) off = e; }
+        LOG("vk: self-test: colours at most %d of 255 off\n", off);
+        ok = off <= 1;
     }
 out:
     if (fence) vkDestroyFence(vkc.dev, fence, NULL);
@@ -216,10 +281,18 @@ static void destroy_swapchain(void) {
     vkDestroySwapchainKHR(vkc.dev, swap, NULL); swap = 0; nimg = 0;
 }
 static int shot_ok;
+static int lose_surface;   /* VK_FAIL_PRESENT=3 (tests): 1 = report the surface lost at the 300th present, 2 = now */
 static int make_swapchain(int cw, int ch) {
     destroy_swapchain();
     VkSurfaceCapabilitiesKHR caps;
-    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vkc.phys, surf, &caps) != VK_SUCCESS) return 0;
+    VkResult sr = lose_surface == 2 ? VK_ERROR_SURFACE_LOST_KHR : vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vkc.phys, surf, &caps);
+    if (sr == VK_ERROR_SURFACE_LOST_KHR) {   /* a new one for the same window, or the picture would stand still for good */
+        LOG("vk: the window's surface was lost: making a new one\n"); lose_surface = 0;
+        vkDestroySurfaceKHR(vkc.inst, surf, NULL); surf = make_surface(vk_wnd); VkBool32 ok = VK_FALSE;
+        if (!surf || vkGetPhysicalDeviceSurfaceSupportKHR(vkc.phys, vkc.qfam, surf, &ok) != VK_SUCCESS || !ok) gpu_stop("Vulkan can no longer show the picture in the game's window");
+        sr = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vkc.phys, surf, &caps);
+    }
+    if (sr != VK_SUCCESS) return 0;
     VkExtent2D e = caps.currentExtent;
     if (e.width == 0xffffffffu) { e.width = (uint32_t)cw; e.height = (uint32_t)ch; }
     if (!e.width || !e.height) return 0;   /* minimised */
@@ -270,16 +343,11 @@ static int menu_setup(void);
 int gsvk_attach(HWND w) {
     if (!vkc.dev) return 0;
     vk_wnd = w;
-    PFN_vkCreateWin32SurfaceKHR mk = (PFN_vkCreateWin32SurfaceKHR)gipa(vkc.inst, "vkCreateWin32SurfaceKHR");
-    VkWin32SurfaceCreateInfoKHR si = { .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, .hinstance = GetModuleHandleA(NULL), .hwnd = w };
-    if (!mk || mk(vkc.inst, &si, NULL, &surf) != VK_SUCCESS) { LOG("vk: cannot make a surface for the window\n"); return 0; }
+    lose_surface = fail_present() == 3;
+    if (fail_present() == 2 || !(surf = make_surface(w))) { LOG("vk: cannot make a surface for the window\n"); return 0; }
     VkBool32 ok = VK_FALSE;
     if (vkGetPhysicalDeviceSurfaceSupportKHR(vkc.phys, vkc.qfam, surf, &ok) != VK_SUCCESS || !ok) { LOG("vk: the queue cannot present to the window\n"); return 0; }
-    uint32_t nf = 0; VkSurfaceFormatKHR sf[64]; sfmt = VK_FORMAT_UNDEFINED;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(vkc.phys, surf, &nf, NULL); if (nf > 64) nf = 64;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(vkc.phys, surf, &nf, sf);
-    for (uint32_t k = 0; k < nf; k++) if (sf[k].format == VK_FORMAT_B8G8R8A8_UNORM && sf[k].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sfmt = sf[k].format;
-    for (uint32_t k = 0; k < nf && sfmt == VK_FORMAT_UNDEFINED; k++) if (sf[k].format == VK_FORMAT_R8G8B8A8_UNORM && sf[k].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sfmt = sf[k].format;
+    sfmt = plain_format(vkc.phys, surf);
     if (sfmt == VK_FORMAT_UNDEFINED) { LOG("vk: no plain 8-bit surface format\n"); return 0; }
     VkCommandBufferAllocateInfo cai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = vkc.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1 };
     VkSemaphoreCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
@@ -356,13 +424,12 @@ void gsvk_present_pixels(const uint32_t *rgba, int w, int h, int repeat) {
  * all memory: simple and safe; the draws inside one render pass need none).
  * Batches with the same target, depth and sampled images stay in one render
  * pass. */
-#include "gsdev.h"
 static void vkq_drain(void);   /* below: every entry but the draw waits for the recording thread */
 #define NSLOT 3
 #define STAGE_BYTES (64u << 20)
 #define VBUF_BYTES (32u << 20)
 #define NIMG 4096
-typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; int w, h, fmt, used; VkImageLayout layout; VkDescriptorSet set0; } vimg;   /* set0: its own texture set, made at first use */
+typedef struct { VkImage img; VkDeviceMemory mem; VkImageView view; int w, h, fmt, used; VkImageLayout layout; VkDescriptorSet set0; VkDeviceSize bytes; int pack; } vimg;   /* set0: its own texture set, made at first use; pack: a texture pack's picture (counted in pack_retiring) */
 static vimg img[NIMG];
 typedef struct {
     VkCommandPool pool; VkCommandBuffer cb; VkFence fence; int recording, pending; u64 serial;   /* a pool per slot: reset keeps its memory */
@@ -371,9 +438,18 @@ typedef struct {
     VkDescriptorPool dpool; u32 nsets;
     VkBuffer db; VkDeviceMemory dm; u8 *dmap; u32 ndd; VkDescriptorSet dset;   /* this slot's draw records (gs_draw DD) */
     VkBuffer ib; VkDeviceMemory im; VkDrawIndirectCommand *imap;   /* one indirect command per draw record (same index) */
-    struct { int kind, idx; u64 h0, h1, h2; } trash[512]; int ntrash;   /* kind 0 image (img, mem, view), 1 framebuffer, 2 texture set */
+    struct { int kind, idx; u64 h0, h1, h2, pack; } trash[512]; int ntrash;   /* kind 0 image (img, mem, view), 1 framebuffer, 2 texture set */
 } vslot;
-static vslot slot[NSLOT]; static int cs; static u64 serial_next = 1, serial_done; static int last_submit_ok = 1;
+static vslot slot[NSLOT]; static int cs; static u64 serial_next = 1, serial_done;
+static volatile LONG64 pack_retiring;   /* bytes of pack pictures in the slots' trash: freed by the game, not yet by Vulkan */
+static int test_fail;                   /* VK_FAIL_SUBMIT=n: the nth submit fails for lack of memory; =-n: it loses the device (tests) */
+/* A failed submit, wait or begin: stop and say so. Nothing goes on after one: what was recorded never ran, but the
+   image layouts and contents noted here say it did (Codex). */
+static void must(VkResult r, const char *what) {
+    if (r >= 0) return;
+    char m[160]; snprintf(m, sizeof m, "%s (Vulkan error %d, %s)", r == VK_ERROR_DEVICE_LOST ? "The graphics driver stopped or was reset" : "The graphics driver reported an error", (int)r, what);
+    gpu_stop(m);
+}
 static u64 n_sub_late, t_sub_late, n_slotwait_late, t_slotwait_late, t_rec_late;
 static u64 n_submits, n_waits, n_sets, n_sets_reused, n_passes, n_barriers, n_draws;   /* exit line "vk: ..." */
 int g_vkdev;   /* the Vulkan device draws (GS_RENDERER=vulkan) */
@@ -426,6 +502,7 @@ static void slot_retire(vslot *s) {   /* the slot's commands are done: free what
             if (s->trash[i].h2) vkDestroyImageView(vkc.dev, (VkImageView)s->trash[i].h2, NULL);
             vkDestroyImage(vkc.dev, (VkImage)s->trash[i].h0, NULL);
             vkFreeMemory(vkc.dev, (VkDeviceMemory)s->trash[i].h1, NULL);
+            if (s->trash[i].pack) InterlockedExchangeAdd64(&pack_retiring, -(LONG64)s->trash[i].pack);
             img[s->trash[i].idx].used = 0;   /* the slot (and its array entry) can be reused now */
         } else if (s->trash[i].kind == 1) vkDestroyFramebuffer(vkc.dev, (VkFramebuffer)s->trash[i].h0, NULL);
         else { VkDescriptorSet d = (VkDescriptorSet)s->trash[i].h0; vkFreeDescriptorSets(vkc.dev, tpool, 1, &d); }
@@ -439,11 +516,11 @@ static int getenv_cached_pool(void) { static int v = -1; if (v < 0) { const char
 static VkCommandBuffer cmd(void) {
     vslot *s = &slot[cs];
     if (!s->recording) {
-        if (s->pending) { LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); vkWaitForFences(vkc.dev, 1, &s->fence, VK_TRUE, UINT64_MAX); slot_retire(s);
+        if (s->pending) { LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); must(vkWaitForFences(vkc.dev, 1, &s->fence, VK_TRUE, UINT64_MAX), "fence wait"); slot_retire(s);
             QueryPerformanceCounter(&q1); if (g_frame > 6150) { n_slotwait_late++; t_slotwait_late += (u64)(q1.QuadPart - q0.QuadPart); } }
         VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
         if (getenv_cached_pool()) vkResetCommandPool(vkc.dev, s->pool, 0); else vkResetCommandBuffer(s->cb, 0);
-        vkBeginCommandBuffer(s->cb, &bi);
+        must(vkBeginCommandBuffer(s->cb, &bi), "begin commands");
         s->recording = 1; s->serial = serial_next++; state_forget();
     }
     return s->cb;
@@ -454,18 +531,19 @@ static u64 submit(VkSemaphore wait, VkSemaphore signal) {
     flush_run();
     if (!s->recording) { if (!wait && !signal) return serial_done; cmd(); }
     end_pass();
-    vkEndCommandBuffer(s->cb);
+    VkResult r = vkEndCommandBuffer(s->cb);   /* out of memory while recording shows here: not submitted then */
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &s->cb,
                         .waitSemaphoreCount = wait ? 1 : 0, .pWaitSemaphores = &wait, .pWaitDstStageMask = &ws,
                         .signalSemaphoreCount = signal ? 1 : 0, .pSignalSemaphores = &signal };
     vkResetFences(vkc.dev, 1, &s->fence);
     LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0);
-    VkResult r = vkQueueSubmit(vkc.queue, 1, &si, s->fence); n_submits++; last_submit_ok = r == VK_SUCCESS;
+    n_submits++;
+    if (test_fail && n_submits == (u64)abs(test_fail)) r = test_fail > 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_ERROR_DEVICE_LOST;
+    if (r == VK_SUCCESS) r = vkQueueSubmit(vkc.queue, 1, &si, s->fence);
+    must(r, "submit");
     QueryPerformanceCounter(&q1); if (g_frame > 6150) { n_sub_late++; t_sub_late += (u64)(q1.QuadPart - q0.QuadPart); }
-    if (r != VK_SUCCESS) { static int n; if (n++ < 5) LOG("vk: submit failed (%d)\n", (int)r); }
-    s->recording = 0; s->pending = last_submit_ok;   /* a failed submit leaves an unsignalled fence: nothing may wait on it */
-    if (!last_submit_ok) { void ab_mark_lost(u64); ab_mark_lost(s->serial); slot_retire(s); vkDeviceWaitIdle(vkc.dev); }
+    s->recording = 0; s->pending = 1;
     u64 done = s->serial;
     cs = (cs + 1) % NSLOT;
     return done;
@@ -473,7 +551,7 @@ static u64 submit(VkSemaphore wait, VkSemaphore signal) {
 static void wait_serial(u64 sr) {
     if (sr <= serial_done) return;
     if (slot[cs].recording && slot[cs].serial <= sr) submit(0, 0);
-    for (int i = 0; i < NSLOT; i++) if (slot[i].pending && slot[i].serial <= sr) { vkWaitForFences(vkc.dev, 1, &slot[i].fence, VK_TRUE, UINT64_MAX); slot_retire(&slot[i]); }
+    for (int i = 0; i < NSLOT; i++) if (slot[i].pending && slot[i].serial <= sr) { must(vkWaitForFences(vkc.dev, 1, &slot[i].fence, VK_TRUE, UINT64_MAX), "fence wait"); slot_retire(&slot[i]); }
 }
 static u64 t_submit, t_wait, t_wait_late, n_wait_late;   /* QPC ticks in submit() and in the read-back waits */
 static void finish(void) { LARGE_INTEGER a, b, c; QueryPerformanceCounter(&a); u64 sr = submit(0, 0); QueryPerformanceCounter(&b); wait_serial(sr); QueryPerformanceCounter(&c); n_waits++; t_submit += (u64)(b.QuadPart - a.QuadPart); t_wait += (u64)(c.QuadPart - b.QuadPart); if (g_frame > 6150) { t_wait_late += (u64)(c.QuadPart - b.QuadPart); n_wait_late++; } }
@@ -497,15 +575,18 @@ static u8 *stage_alloc(u32 bytes, VkBuffer *buf, u32 *off) {
     return s->smap + *off;
 }
 
+static VkImageCreateInfo image_info(int w, int h, int fmt, int levels) {
+    VkImageUsageFlags use = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+        (fmt == DF_D32F ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    return (VkImageCreateInfo){ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = vfmt(fmt),
+        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = (uint32_t)levels, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+}
 static dtex tex_new(int w, int h, int fmt, int levels) {
     int k; for (k = 0; k < NIMG && img[k].used; k++) {}
     if (k == NIMG) { LOG("vk: out of image slots\n"); return 0; }
     vimg *m = &img[k];
-    VkImageUsageFlags use = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-        (fmt == DF_D32F ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
-    VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = vfmt(fmt),
-        .extent = { (uint32_t)w, (uint32_t)h, 1 }, .mipLevels = (uint32_t)levels, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = use, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+    VkImageCreateInfo ii = image_info(w, h, fmt, levels);
     if (vkCreateImage(vkc.dev, &ii, NULL, &m->img) != VK_SUCCESS) { LOG("vk: cannot make a %dx%d image\n", w, h); return 0; }
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(vkc.dev, m->img, &mr);
     int mt = vk_find_mem(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -513,15 +594,22 @@ static dtex tex_new(int w, int h, int fmt, int levels) {
     VkResult ar = mt < 0 ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkAllocateMemory(vkc.dev, &ai, NULL, &m->mem);
     if (ar != VK_SUCCESS) {
         int live = 0; for (int i = 0; i < NIMG; i++) live += img[i].used == 1;
-        LOG("vk: out of video memory: %dx%d image, format %d, %llu bytes, result %d, %d images live\n",
+        static int told;   /* a texture that does not fit is asked for again at every draw */
+        if (told++ < 20) LOG("vk: out of video memory: %dx%d image, format %d, %llu bytes, result %d, %d images live\n",
             w, h, fmt, (unsigned long long)mr.size, (int)ar, live);
         vkDestroyImage(vkc.dev, m->img, NULL); return 0;
     }
-    vkBindImageMemory(vkc.dev, m->img, m->mem, 0);
+    if (vkBindImageMemory(vkc.dev, m->img, m->mem, 0) != VK_SUCCESS) {   /* (Codex) */
+        LOG("vk: cannot bind memory to a %dx%d image\n", w, h);
+        vkDestroyImage(vkc.dev, m->img, NULL); vkFreeMemory(vkc.dev, m->mem, NULL); memset(m, 0, sizeof *m); return 0;
+    }
     VkImageViewCreateInfo vi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = m->img, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = ii.format,
         .subresourceRange = { vasp(fmt), 0, (uint32_t)levels, 0, 1 } };
-    vkCreateImageView(vkc.dev, &vi, NULL, &m->view);
-    m->w = w; m->h = h; m->fmt = fmt; m->used = 1; m->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImageView(vkc.dev, &vi, NULL, &m->view) != VK_SUCCESS) {   /* no image without a view (Codex) */
+        LOG("vk: cannot make a view of a %dx%d image\n", w, h);
+        vkDestroyImage(vkc.dev, m->img, NULL); vkFreeMemory(vkc.dev, m->mem, NULL); memset(m, 0, sizeof *m); return 0;
+    }
+    m->w = w; m->h = h; m->fmt = fmt; m->used = 1; m->layout = VK_IMAGE_LAYOUT_UNDEFINED; m->bytes = mr.size;
     if (fmt != DF_D32F && tex_array) {
         VkDescriptorImageInfo ii = { nearest_samp, m->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
         VkWriteDescriptorSet wr = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = tex_array, .dstBinding = 0, .dstArrayElement = (uint32_t)k,
@@ -532,7 +620,15 @@ static dtex tex_new(int w, int h, int fmt, int levels) {
     return (dtex)(k + 1);
 }
 dtex vkd_tex_new(int w, int h, int fmt) { vkq_drain(); return tex_new(w, h, fmt, 1); }
-dtex vkd_tex_new_mips(int w, int h, int levels) { vkq_drain(); return tex_new(w, h, DF_RGBA8, levels); }
+dtex vkd_tex_new_mips(int w, int h, int levels) { vkq_drain(); dtex t = tex_new(w, h, DF_RGBA8, levels); if (t) IM(t)->pack = 1; return t; }
+size_t vkd_tex_need(int w, int h, int levels) {   /* asked of an image that gets no memory */
+    VkImageCreateInfo ii = image_info(w, h, DF_RGBA8, levels); VkImage im; VkMemoryRequirements mr;
+    if (vkCreateImage(vkc.dev, &ii, NULL, &im) != VK_SUCCESS) return 0;
+    vkGetImageMemoryRequirements(vkc.dev, im, &mr); vkDestroyImage(vkc.dev, im, NULL);
+    return (size_t)mr.size;
+}
+size_t vkd_tex_retiring(void) { return (size_t)InterlockedExchangeAdd64(&pack_retiring, 0); }
+void vkd_finish(void) { vkq_drain(); cmd(); finish(); }   /* cmd(): finish() waits for nothing without a submit of its own */
 void vkd_tex_free(dtex t) { vkq_drain();
     vimg *m = IM(t); if (!m) return;
     if (pass_on && (pass_c == t || pass_z == t)) end_pass();
@@ -542,6 +638,7 @@ void vkd_tex_free(dtex t) { vkq_drain();
         fbc[i] = fbc[--nfbc];
     } else i++;
     if (s->ntrash >= 510) { finish(); s = &slot[cs]; cmd(); }
+    s->trash[s->ntrash].pack = m->pack ? m->bytes : 0; if (m->pack) InterlockedExchangeAdd64(&pack_retiring, (LONG64)m->bytes);
     s->trash[s->ntrash].kind = 0; s->trash[s->ntrash].idx = (int)(m - img); s->trash[s->ntrash].h0 = (u64)m->img; s->trash[s->ntrash].h1 = (u64)m->mem; s->trash[s->ntrash].h2 = (u64)m->view; s->ntrash++;
     memset(m, 0, sizeof *m); m->used = 2;
 }
@@ -553,13 +650,15 @@ void vkd_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) { vkq_dr
     if (!IM(t)) return;
     vkCmdCopyBufferToImage(xfer(), b, IM(t)->img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
 }
-void vkd_tex_upload_level(dtex t, int level, int w, int h, const u32 *pix) { vkq_drain();
-    VkBuffer b; u32 off; u8 *p = stage_alloc((u32)w * h * 4, &b, &off); if (!p) return;
-    memcpy(p, pix, (size_t)w * h * 4);
+int vkd_tex_upload_level(dtex t, int level, int w, int y, int rows, const u32 *pix) { vkq_drain();
+    if (!IM(t)) return 0;
+    VkBuffer b; u32 off; u8 *p = stage_alloc((u32)w * rows * 4, &b, &off); if (!p) return 0;
+    memcpy(p, pix, (size_t)w * rows * 4);
     end_pass(); barrier_to(t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);   /* all levels */
-    VkBufferImageCopy bc = { .bufferOffset = off, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 0, 1 }, .imageExtent = { (uint32_t)w, (uint32_t)h, 1 } };
-    if (!IM(t)) return;
+    VkBufferImageCopy bc = { .bufferOffset = off, .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 0, 1 },
+                             .imageOffset = { 0, y, 0 }, .imageExtent = { (uint32_t)w, (uint32_t)rows, 1 } };
     vkCmdCopyBufferToImage(xfer(), b, IM(t)->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
+    return 1;
 }
 int vkd_max_dim(void) { VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr); return (int)pr.limits.maxImageDimension2D; }
 void vkd_clear_color(dtex t, float r, float g, float b, float a) { vkq_drain();
@@ -643,11 +742,7 @@ void vkd_read_down(dtex t, int s, int x, int y, int w, int h, int exact, u32 *ou
     record_read_down(t, s, x, y, w, h, rbb); finish();
     memcpy(out, rbmap, (size_t)w * h * 4);
 }
-static struct { void *owner; int k; VkBuffer b; VkDeviceMemory m; void *map; size_t size; u64 serial; int full, lost; } ab[64];
-/* the copies recorded under a submit that failed never ran: their buffers hold
-   old bytes, which must not be handed out as the new read (Codex) */
-void ab_mark_lost(u64 serial) { for (int i = 0; i < 64; i++) if (ab[i].full && ab[i].serial == serial) ab[i].lost = 1; }
-int vkd_async_lost(void *owner, int k);
+static struct { void *owner; int k; VkBuffer b; VkDeviceMemory m; void *map; size_t size; u64 serial; int full; } ab[64];
 static int ab_find(void *owner, int k, int make) {
     for (int i = 0; i < 64; i++) if (ab[i].owner == owner && ab[i].k == k) return i;
     if (!make) return -1;
@@ -659,14 +754,13 @@ void vkd_read_down_async(dtex t, int s, int x, int y, int w, int h, void *owner,
     if (ab[i].full && ab[i].serial > serial_done) wait_serial(ab[i].serial);   /* still being written: let it land */
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return;
     record_read_down(t, s, x, y, w, h, ab[i].b);
-    ab[i].serial = slot[cs].serial; ab[i].full = 1; ab[i].lost = 0;
+    ab[i].serial = slot[cs].serial; ab[i].full = 1;
 }
 const u32 *vkd_async_map(void *owner, int k) { vkq_drain();
     int i = ab_find(owner, k, 0); if (i < 0 || !ab[i].full) return NULL;
     wait_serial(ab[i].serial);
-    return ab[i].lost ? NULL : ab[i].map;
+    return ab[i].map;
 }
-int vkd_async_lost(void *owner, int k) { vkq_drain(); int i = ab_find(owner, k, 0); return i >= 0 && ab[i].full && ab[i].lost; }
 void vkd_async_unmap(void *owner, int k) { vkq_drain(); (void)owner; (void)k; }
 void vkd_async_free(void *owner) { vkq_drain();
     for (int i = 0; i < 64; i++) if (ab[i].owner == owner) {
@@ -683,7 +777,7 @@ int vkd_read_depth_async(dtex z, int x, int y, int w, int h, void *owner, int k)
     if (ab[i].full && ab[i].serial > serial_done) return 0;
     if (!rb_ensure(&ab[i].b, &ab[i].m, &ab[i].map, &ab[i].size, (size_t)w * h * 4)) return 0;
     copy_to_buffer(z, x, y, w, h, ab[i].b);
-    ab[i].serial = slot[cs].serial; ab[i].full = 1; ab[i].lost = 0;
+    ab[i].serial = slot[cs].serial; ab[i].full = 1;
     return 1;
 }
 /* the data if it has landed, else NULL; never waits. Slots retire in serial order
@@ -696,7 +790,7 @@ const void *vkd_async_peek(void *owner, int k) { vkq_drain();
         if (!lo || vkGetFenceStatus(vkc.dev, lo->fence) != VK_SUCCESS) return NULL;
         slot_retire(lo);
     }
-    return ab[i].lost ? NULL : ab[i].map;
+    return ab[i].map;
 }
 void vkd_async_release(void *owner, int k) { vkq_drain(); int i = ab_find(owner, k, 0); if (i >= 0) ab[i].full = 0; }
 void vkd_read_depth(dtex c, dtex z, int x, int y, int w, int h, float *out) { vkq_drain();
@@ -1408,16 +1502,7 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
             vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_READ_BIT, 0,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
         }
-        int aslot = cs;
         submit(acq, rel_sem[idx]);
-        if (!last_submit_ok) {   /* rel_sem will not be signalled: no present; the acquire semaphore stays signalled: a new one */
-            vkDeviceWaitIdle(vkc.dev);
-            vkDestroySemaphore(vkc.dev, acq_slot[aslot], NULL);
-            VkSemaphoreCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-            vkCreateSemaphore(vkc.dev, &sci, NULL, &acq_slot[aslot]);
-            if (shot_b) vk_free_buffer(&shot_b, &shot_m, &shot_map);
-            sc_broken = 1; return;
-        }
         if (shot_b) {
             vkDeviceWaitIdle(vkc.dev);   /* once per screenshot */
             u32 *pix = malloc((size_t)sext.width * sext.height * 4);
@@ -1428,7 +1513,10 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
         VkPresentInfoKHR pi = { .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &rel_sem[idx],
                                 .swapchainCount = 1, .pSwapchains = &swap, .pImageIndices = &idx };
         r = vkQueuePresentKHR(vkc.queue, &pi);
-        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) sc_broken = 1;
+        static u64 np;
+        if (lose_surface == 1 && ++np == 300) { r = VK_ERROR_SURFACE_LOST_KHR; lose_surface = 2; }
+        if (r == VK_ERROR_DEVICE_LOST) must(r, "present");
+        if (r != VK_SUCCESS) sc_broken = 1;   /* out of date, suboptimal, surface lost: rebuilt at the next present */
     }
 }
 u64 g_keyflip[16];
@@ -1460,6 +1548,7 @@ static void vk_atexit(void) {
 int vkd_init(void) {
     VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(vkc.phys, &pr);
     max_push = pr.limits.maxPushConstantsSize;
+    { const char *e = getenv("VK_FAIL_SUBMIT"); test_fail = e ? atoi(e) : 0; }
 
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(vkc.phys, VK_FORMAT_R8G8B8A8_USCALED, &fp);
     if (!(fp.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) { LOG("vk: R8G8B8A8_USCALED vertices not supported\n"); return 0; }
@@ -1590,6 +1679,6 @@ int gsvk_init(void) {
     LARGE_INTEGER f, t0, t1; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     int ok = self_test();
     QueryPerformanceCounter(&t1);
-    LOG("vk: self-test %s (%.1f ms)\n", ok ? "passed: triangle drawn and read back exactly" : "FAILED", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart);
+    LOG("vk: self-test %s (%.1f ms)\n", ok ? "passed: triangle drawn and read back" : "FAILED, OpenGL draws", (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart);
     return ok;
 }

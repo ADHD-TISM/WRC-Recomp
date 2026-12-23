@@ -25,14 +25,20 @@
 #define MAX_PACK 65536
 #define MAX_LOADED 1500         /* one image each; gs_vk.c has 4096 for everything */
 #define MAX_WAITING (256u << 20)     /* bytes of pictures read but not yet uploaded: the worker waits (Codex) */
-#define UPLOAD_PER_FRAME (2u << 20)   /* bytes: past this, no more this frame (so at most 1 large picture, not a long frame) */
+#define UPLOAD_PER_FRAME (2u << 20)   /* bytes a frame: a large picture goes up in bands over several frames (Codex) */
+#define HOLD_READY 120                /* presents a read picture may wait for room: its pixels hold up the reader (Codex) */
+#define RETRY_NO_ROOM 300             /* presents before a picture that did not fit is read again */
+#define RETRY_FAILED 600              /* the same after the graphics device refused it (perhaps only for now) */
 
-enum { P_IDLE, P_QUEUED, P_READY, P_LOADED, P_BAD };
+enum { P_IDLE, P_QUEUED, P_READY, P_UPLOAD, P_LOADED, P_BAD };   /* P_UPLOAD: admitted, its image filling over frames */
 typedef struct {
     u64 hash;
     volatile LONG state;
     int w, h, levels;           /* of the replacement */
     u32 *pix[7];                /* P_READY: the levels, waiting for upload */
+    int up_level, up_row;       /* P_UPLOAD: how far the upload has got */
+    size_t need;                /* graphics memory its image takes: the device's size if it says, else the pixels' */
+    LONG turn; u64 since;       /* P_READY: the order it was read in; the present it was first seen read */
     u32 orig_w, orig_h;         /* the texture that asked */
     texrep rep;
     u64 used;                   /* present number of the last draw */
@@ -45,7 +51,8 @@ static int want_dump, inited, n_loaded;
 static size_t loaded_bytes;
 static u64 frame_no;
 static volatile LONG64 waiting_bytes;
-static size_t uploaded_this_frame, peak_bytes; static unsigned n_uploads, n_evicts;
+static size_t uploaded_this_frame, peak_bytes; static unsigned n_uploads, n_evicts, n_refused;
+static item *up_q[MAX_LOADED]; static int n_up;   /* P_UPLOAD in admission order: filled a little each frame (Codex) */
 static SRWLOCK q_lock = SRWLOCK_INIT; static CONDITION_VARIABLE q_cv = CONDITION_VARIABLE_INIT;
 static item *queue[512]; static int q_head, q_tail;
 
@@ -63,7 +70,12 @@ static IWICImagingFactory *factory(void) {
 }
 static void swap_rb(u32 *p, size_t n) { for (size_t i = 0; i < n; i++) { u32 v = p[i]; p[i] = (v & 0xff00ff00u) | (v >> 16 & 0xff) | (v & 0xff) << 16; } }
 
-static u32 *png_read(const char *path, int *w, int *h) {
+/* the size is checked before the pixels are decoded: a picture that cannot fit is never read (Codex) */
+static int pack_scale(UINT W, UINT H, u32 ow, u32 oh) {
+    for (u32 K = 2; K <= 8; K *= 2) if (ow && W == ow * K && H == oh * K) return (int)K;
+    return 0;
+}
+static u32 *png_read(const char *path, int *w, int *h, u32 ow, u32 oh) {
     IWICImagingFactory *f = factory(); if (!f) return NULL;
     wchar_t wpath[MAX_PATH]; if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH)) return NULL;
     IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *fr = NULL; IWICFormatConverter *cv = NULL; u32 *pix = NULL;
@@ -71,7 +83,7 @@ static u32 *png_read(const char *path, int *w, int *h) {
     if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(f, wpath, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
         SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &fr)) && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &cv)) &&
         SUCCEEDED(IWICFormatConverter_Initialize(cv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(IWICFormatConverter_GetSize(cv, &W, &H)) && W && H && W <= 4096 && H <= 4096) {
+        SUCCEEDED(IWICFormatConverter_GetSize(cv, &W, &H)) && W && H && W <= 4096 && H <= 4096 && (!ow || pack_scale(W, H, ow, oh))) {
         pix = malloc((size_t)W * H * 4);
         if (pix && FAILED(IWICFormatConverter_CopyPixels(cv, NULL, W * 4, W * H * 4, (BYTE *)pix))) { free(pix); pix = NULL; }
     }
@@ -125,13 +137,12 @@ static u32 *half(const u32 *s, int w, int h) {
 
 static void load_item(item *it) {
     char path[MAX_PATH]; snprintf(path, sizeof path, PACK_DIR "\\%016llx.png", (unsigned long long)it->hash);
-    int w = 0, h = 0; u32 *pix = png_read(path, &w, &h);
-    if (!pix) { LOG("textures: cannot read %s\n", path); InterlockedExchange(&it->state, P_BAD); return; }
-    int K = it->orig_w ? w / (int)it->orig_w : 0;
-    if ((K != 2 && K != 4 && K != 8) || w != (int)it->orig_w * K || h != (int)it->orig_h * K) {
-        LOG("textures: %s is %dx%d; it must be 2, 4 or 8 times %ux%u\n", path, w, h, it->orig_w, it->orig_h);
-        free(pix); InterlockedExchange(&it->state, P_BAD); return;
+    int w = 0, h = 0; u32 *pix = png_read(path, &w, &h, it->orig_w, it->orig_h);
+    if (!pix) {
+        LOG("textures: cannot use %s: unreadable, or not 2, 4 or 8 times %ux%u (4096 at most)\n", path, it->orig_w, it->orig_h);
+        InterlockedExchange(&it->state, P_BAD); return;
     }
+    int K = w / (int)it->orig_w;
     it->w = w; it->h = h; it->rep.K = K;
     it->pix[0] = pix; it->levels = 1; it->bytes = (size_t)w * h * 4;
     for (int lw = w, lh = h; it->levels < 7 && lw >= 8 && lh >= 8; lw /= 2, lh /= 2) {
@@ -139,6 +150,8 @@ static void load_item(item *it) {
         if (!d) break;
         it->pix[it->levels++] = d; it->bytes += (size_t)(lw / 2) * (lh / 2) * 4;
     }
+    static LONG turn;   /* one reader thread */
+    it->turn = turn++; it->since = 0; it->need = 0;
     InterlockedExchangeAdd64(&waiting_bytes, (LONG64)it->bytes);
     InterlockedExchange(&it->state, P_READY);
 }
@@ -176,7 +189,7 @@ static void scan(void) {
     qsort(items, (size_t)n_items, sizeof *items, by_hash);
 }
 
-static void stats(void) { LOG("textures: %u pictures loaded, %u dropped for the memory limit, %.0f MB at most\n", n_uploads, n_evicts, peak_bytes / 1048576.0); }
+static void stats(void) { LOG("textures: %u pictures loaded, %u dropped for the memory limit, %u too large for it, %.0f MB at most\n", n_uploads, n_evicts, n_refused, peak_bytes / 1048576.0); }
 
 static void init(void) {
     inited = 1;
@@ -215,21 +228,115 @@ void texpack_dump(u64 hash, const u32 *pix, u32 w, u32 h) {
     free(out);
 }
 
+static size_t in_use(void) { return loaded_bytes + dev_tex_retiring(); }   /* a freed image counts until the device has let it go (Codex) */
+static void release_tex(item *it) {
+    if (!it->rep.tex) return;
+    dev_tex_free(it->rep.tex); it->rep.tex = 0;
+    n_loaded--; loaded_bytes -= it->need;
+}
 static void unload(item *it) {
-    if (it->rep.tex) { dev_tex_free(it->rep.tex); it->rep.tex = 0; }
-    n_loaded--; loaded_bytes -= it->bytes;
+    release_tex(it);
     InterlockedExchange(&it->state, P_IDLE);
 }
 static void drop_pixels(item *it) { for (int i = 0; i < 7; i++) { free(it->pix[i]); it->pix[i] = NULL; } }
+/* a read picture that is not drawn (now): the original is drawn, and it is read again after delay presents */
+static void drop_ready(item *it, u64 delay) {
+    release_tex(it); drop_pixels(it);
+    InterlockedExchangeAdd64(&waiting_bytes, -(LONG64)it->bytes);
+    it->retry = frame_no + delay;
+    InterlockedExchange(&it->state, P_IDLE);
+}
+static item *oldest_unused(void) {   /* loaded, not drawn in the last 2 presents */
+    item *old = NULL;
+    for (int i = 0; i < n_items; i++) if (items[i].state == P_LOADED && (!old || items[i].used < old->used)) old = &items[i];
+    return old && old->used + 2 <= frame_no ? old : NULL;
+}
 
-static int upload(item *it) {
+/* Room for need bytes under texture_memory, past the ahead bytes that pictures read earlier wait for. 1: now.
+   0: later, once the images being freed are gone (only the shortfall is freed, Codex). -1: nothing more can be freed. */
+static int make_room(size_t need, size_t ahead) {
+    size_t limit = (size_t)g_cfg.texture_memory << 20;
+    if (n_loaded >= MAX_LOADED) { item *old = oldest_unused(); if (!old) return -1; unload(old); n_evicts++; }
+    while (loaded_bytes + ahead + need > limit) {
+        item *old = oldest_unused();
+        if (!old) return ahead || dev_tex_retiring() ? 0 : -1;
+        unload(old); n_evicts++;
+    }
+    return in_use() + ahead + need <= limit;
+}
+
+/* a read picture that is drawn: give it an image and queue its upload; the original is drawn until it is up.
+   0: it waits for room, which the ones after it must leave alone */
+static int admit(item *it, size_t ahead) {
+    size_t limit = (size_t)g_cfg.texture_memory << 20;
+    if (!it->need) { it->need = dev_tex_need(it->w, it->h, it->levels); if (it->need < it->bytes) it->need = it->bytes; }
+    if (it->need > limit) {   /* never fits: not read again */
+        if (n_refused++ < 5) LOG("textures: %016llx needs %.0f MB, more than texture_memory\n", (unsigned long long)it->hash, it->need / 1048576.0);
+        drop_ready(it, 0); InterlockedExchange(&it->state, P_BAD); return 1;
+    }
+    int room = make_room(it->need, ahead);
+    if (room < 0) { drop_ready(it, RETRY_NO_ROOM); return 1; }   /* frees the reader too (Codex) */
+    if (room == 0 || n_up >= MAX_LOADED) return 0;
     it->rep.tex = dev_tex_new_mips(it->w, it->h, it->levels);
-    if (!it->rep.tex) return 0;
-    for (int i = 0; i < it->levels; i++) dev_tex_upload_level(it->rep.tex, i, it->w >> i, it->h >> i, it->pix[i]);
-    it->rep.levels = it->levels;
-    n_loaded++; loaded_bytes += it->bytes; uploaded_this_frame += it->bytes; n_uploads++;
-    if (loaded_bytes > peak_bytes) peak_bytes = loaded_bytes;
+    if (!it->rep.tex) { drop_ready(it, RETRY_FAILED); return 1; }
+    n_loaded++; loaded_bytes += it->need;
+    if (in_use() > peak_bytes) peak_bytes = in_use();
+    it->up_level = it->up_row = 0;
+    up_q[n_up++] = it;
+    InterlockedExchange(&it->state, P_UPLOAD);
     return 1;
+}
+static int by_turn(const void *a, const void *b) { LONG d = (*(item *const *)a)->turn - (*(item *const *)b)->turn; return d < 0 ? -1 : d > 0; }
+/* Once a present, the read pictures in the order they were read, so small ones drawn early in the frame cannot keep
+   taking the room a large one waits for (Codex). One not drawn for a second, or waiting too long, gives its memory back. */
+static void admit_ready(void) {
+    static item *rq[MAX_PACK]; int n = 0;
+    for (int i = 0; i < n_items && waiting_bytes; i++) {
+        item *it = &items[i];
+        if (it->state != P_READY) continue;
+        if (!it->since) it->since = frame_no;
+        if (it->used + 60 < frame_no) drop_ready(it, 0);
+        else if (it->since + HOLD_READY < frame_no) drop_ready(it, RETRY_NO_ROOM);
+        else if (it->used + 2 >= frame_no) rq[n++] = it;
+    }
+    qsort(rq, (size_t)n, sizeof *rq, by_turn);
+    size_t ahead = 0;
+    for (int i = 0; i < n; i++) if (!admit(rq[i], ahead)) ahead += rq[i]->need;
+}
+
+/* the next bands of the levels within this frame's upload allowance: 1 when all are up, 0 for later, -1 refused */
+static int upload_some(item *it) {
+    while (it->up_level < it->levels) {
+        if (uploaded_this_frame >= UPLOAD_PER_FRAME) return 0;
+        int lw = it->w >> it->up_level, lh = it->h >> it->up_level;
+        int rows = (int)((UPLOAD_PER_FRAME - uploaded_this_frame) / ((size_t)lw * 4));
+        if (rows < 1) rows = 1;
+        if (rows > lh - it->up_row) rows = lh - it->up_row;
+        if (!dev_tex_upload_level(it->rep.tex, it->up_level, lw, it->up_row, rows, it->pix[it->up_level] + (size_t)it->up_row * lw)) return -1;
+        uploaded_this_frame += (size_t)lw * rows * 4;
+        if ((it->up_row += rows) == lh) { it->up_level++; it->up_row = 0; }
+    }
+    return 1;
+}
+
+/* Admitted uploads go on in order whether or not their texture is on screen, so a picture seen in short bursts
+   (camera cuts) still finishes (Codex). One is published with its last band: the draws come after it in the queue. */
+static void run_uploads(void) {
+    int k = 0;
+    for (int i = 0; i < n_up; i++) {
+        item *it = up_q[i];
+        int r = upload_some(it);
+        if (r < 0) { drop_ready(it, RETRY_FAILED); continue; }
+        if (r > 0) {
+            drop_pixels(it);
+            InterlockedExchangeAdd64(&waiting_bytes, -(LONG64)it->bytes);
+            it->rep.levels = it->levels; n_uploads++;
+            InterlockedExchange(&it->state, P_LOADED);
+            continue;
+        }
+        up_q[k++] = it;
+    }
+    n_up = k;
 }
 
 const texrep *texpack_get(u64 hash, u32 w, u32 h) {
@@ -245,32 +352,19 @@ const texrep *texpack_get(u64 hash, u32 w, u32 h) {
         AcquireSRWLockExclusive(&q_lock);
         if (q_head - q_tail < 512) { it->state = P_QUEUED; queue[q_head++ & 511] = it; WakeConditionVariable(&q_cv); }
         ReleaseSRWLockExclusive(&q_lock);
-    } else if (s == P_READY && n_loaded < MAX_LOADED && uploaded_this_frame < UPLOAD_PER_FRAME) {
-        int ok = upload(it);
-        drop_pixels(it);
-        InterlockedExchangeAdd64(&waiting_bytes, -(LONG64)it->bytes);
-        /* out of graphics memory, perhaps only for now: try again in 10 s (Codex) */
-        if (!ok) it->retry = frame_no + 600;
-        InterlockedExchange(&it->state, ok ? P_LOADED : P_IDLE);
-        if (ok && it->orig_w == w && it->orig_h == h) return &it->rep;
     }
-    return NULL;
+    return NULL;   /* P_READY: admit_ready, at the next present */
 }
 
 void texpack_frame(void) {
     frame_no++;
     uploaded_this_frame = 0;
-    for (int i = 0; i < n_items && waiting_bytes; i++)   /* read but not drawn for a second: give the memory back */
-        if (items[i].state == P_READY && items[i].used + 60 < frame_no) {
-            drop_pixels(&items[i]);
-            InterlockedExchangeAdd64(&waiting_bytes, -(LONG64)items[i].bytes);
-            InterlockedExchange(&items[i].state, P_IDLE);
-        }
+    run_uploads();
+    admit_ready();
     size_t limit = (size_t)g_cfg.texture_memory << 20;
-    while (n_loaded && (loaded_bytes > limit || n_loaded >= MAX_LOADED)) {
-        item *old = NULL;
-        for (int i = 0; i < n_items; i++) if (items[i].state == P_LOADED && (!old || items[i].used < old->used)) old = &items[i];
-        if (!old || old->used + 2 > frame_no) break;   /* all in use: stay over */
+    while (n_loaded && loaded_bytes > limit) {
+        item *old = oldest_unused();
+        if (!old) break;   /* all in use: stay over */
         unload(old); n_evicts++;
     }
 }

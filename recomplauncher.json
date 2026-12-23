@@ -759,7 +759,8 @@
     "5": "The graphics could not start. Update your graphics driver, or switch the Renderer setting to the other choice.",
     "6": "The game's graphics thread got a command it does not know. Please open an issue on the project's GitHub page with the log.",
     "7": "Your disc image is missing, or it is not WRC: World Rally Championship (USA, SLUS-20419). Pick your copy again on the game's page.",
-    "8": "The game is already running. Close that one first."
+    "8": "The game is already running. Close that one first.",
+    "9": "The graphics driver stopped, or there was too little graphics memory. Choose a lower Internal resolution, or update your graphics driver."
   },
   "looks": {
     "allowed": false,

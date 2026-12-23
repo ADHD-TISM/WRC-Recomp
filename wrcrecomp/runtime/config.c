@@ -127,7 +127,10 @@ static int number(const char *v, int lo, int hi, int *out) {
 
 static void set(const char *k, char *v, int line) {
     if (!_stricmp(k, "version")) return;   /* config_load */
-    if (!_stricmp(k, "scale")) { if (!_stricmp(v, "auto")) g_cfg.scale = SCALE_MATCH; else number(v, 1, SCALE_MAX, &g_cfg.scale); }
+    if (!_stricmp(k, "scale")) { if (!_stricmp(v, "auto")) g_cfg.scale = SCALE_MATCH; else {
+            v[strcspn(v, "xX")] = 0;   /* 4x, as the menu shows it */
+            if (!number(v, 1, SCALE_MAX, &g_cfg.scale)) LOG("wrc.ini line %d: scale is not understood (use 1 to %d, or auto)\n", line, SCALE_MAX);
+        } }
     else if (!_stricmp(k, "window_size")) {
         int w, h;
         if (_stricmp(v, "auto") && sscanf(v, "%dx%d", &w, &h) == 2) {

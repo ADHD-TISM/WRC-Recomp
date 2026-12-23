@@ -335,9 +335,9 @@ void gs_rowread(u32 bitblt, u32 x0, u32 y) {   /* GS stage */
             int i = -1;
             for (int j = 0; j < 4; j++) if (zpend[j].active && (i < 0 || zpend[j].seq < zpend[i].seq)) i = j;
             if (i < 0) break;
-            int got = gsgl_row_depth_poll(&zpend[i], zpend[i].s, r);   /* 1 landed, -1 lost (failed submit), 0 not yet */
+            int got = gsgl_row_depth_poll(&zpend[i], zpend[i].s, r);   /* 1 landed, 0 not yet */
             if (!got) break;
-            if (got > 0) rowcache_put(zpend[i].bitblt, zpend[i].x0, zpend[i].y, r, zpend[i].seq);
+            rowcache_put(zpend[i].bitblt, zpend[i].x0, zpend[i].y, r, zpend[i].seq);
             zpend[i].active = 0;
         }
         for (int i = 0; i < 4; i++) if (!zpend[i].active) {
@@ -758,5 +758,5 @@ void gs_vsync(void) {
 void gs_init(int show_window, int scale) {
     R[PRMODECONT] = 1;
     if (g_log_gs || getenv("GS_FEATURES")) { fu_on = 1; atexit(fu_report); }
-    if (!gsgl_init(show_window, scale)) { LOG("gs: OpenGL 3.3 initialisation failed\n"); exit(5); }
+    if (!gsgl_init(show_window, scale)) { LOG("gs: the graphics could not start\n"); exit(5); }
 }

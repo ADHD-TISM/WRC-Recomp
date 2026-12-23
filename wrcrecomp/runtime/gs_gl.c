@@ -257,6 +257,20 @@ static BOOL CALLBACK mon_cb(HMONITOR m, HDC d, LPRECT r, LPARAM p) {
     return TRUE;
 }
 
+/* gsdev.h. On the graphics or the recording thread, so no exit(): its handlers wait for those threads. The game
+   thread goes on until it needs a picture. A save replaces the old one only when complete (mc.c): one cut off here is
+   lost, the last finished one stays. */
+void gpu_stop(const char *why) {
+    LOG("gs: STOP: %s: the game ends\n", why); fflush(stderr);
+    if (shown) {
+        char m[600]; snprintf(m, sizeof m, "%s.\n\nThe game has to close. Your last finished save is not affected; what you did since then is lost.\n\n"
+                              "If this happens again, choose a lower 3D resolution (Esc menu, or scale in wrc.ini) or update the graphics driver.", why);
+        MessageBoxA(NULL, m, "WRC: graphics", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+    TerminateProcess(GetCurrentProcess(), 9);
+    for (;;) Sleep(INFINITE);
+}
+
 /* menu.c: window state and settings it changes (EE thread, which owns the window) */
 int gsgl_window_shown(void) { return wnd && shown; }
 int gsgl_is_fullscreen(void) { return is_full; }
@@ -409,6 +423,20 @@ static const char *fs_src =
     "  vec2 p = uv - 0.5; ivec2 i = ivec2(floor(p)); vec2 f = p - floor(p);\n"
     "  return floor(mix(mix(fetchl(l, i), fetchl(l, i + ivec2(1, 0)), f.x), mix(fetchl(l, i + ivec2(0, 1)), fetchl(l, i + ivec2(1, 1)), f.x), f.y));\n"
     "}\n"
+    /* A drawn picture (S x S samples a pixel) read with the linear filter. The GS blends neighbouring pixels; taken a
+       whole pixel apart in the scaled picture, that showed everything twice (WRC copies each frame half a pixel off,
+       so half and half). Neighbouring samples are blended instead; where two rows go into one, those two. */
+    "vec4 fetchp(ivec2 h) {\n"
+    "  ivec2 c = ivec2(floor(vec2(h) / u_tmap.xy)), m = ivec2(u_tsize) - 1;\n"
+    "  g_sub = h - c * ivec2(u_tmap.xy);\n"
+    "  if (u_wrap.x == 1) { if (c.x < 0) g_sub.x = 0; if (c.x > m.x) g_sub.x = int(u_tmap.x) - 1; }\n"
+    "  if (u_wrap.y == 1) { if (c.y < 0) g_sub.y = 0; if (c.y > m.y) g_sub.y = int(u_tmap.y) - 1; }\n"
+    "  return fetch(c);\n"
+    "}\n"
+    "vec4 samplep(vec2 uv, vec2 w) {\n"
+    "  vec2 q = (uv - 0.5) * u_tmap.xy + 0.5 * step(vec2(1.5), w * u_tmap.xy); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);\n"
+    "  return floor(mix(mix(fetchp(i), fetchp(i + ivec2(1, 0)), f.x), mix(fetchp(i + ivec2(0, 1)), fetchp(i + ivec2(1, 1)), f.x), f.y) + 0.01);\n"
+    "}\n"
     "bool atest(float a) {\n"
     "  int ia = int(a);\n"
     "  if (u_atst == 0) return false; if (u_atst == 1) return true;\n"
@@ -421,7 +449,8 @@ static const char *fs_src =
     "  if (u_tme == 1) {\n"
     "    vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;\n"
     "    vec2 tdx = dFdx(uv), tdy = dFdy(uv);\n"
-    "    if (u_snap > 1) {\n"   /* address the texture as at the block's GS sample point */
+    "    bool pic = u_tmap.x > 1.0 && u_linear == 1 && u_fst == 1 && u_mxl == 0;\n"
+    "    if (u_snap > 1 && !pic) {\n"   /* address the texture as at the block's GS sample point */
     "      ivec2 k = ivec2(gl_FragCoord.xy) % u_snap; vec2 d = dFdx(uv) * float(k.x) + dFdy(uv) * float(k.y);\n"
     "      uv -= d;\n"
     "      if (u_tmap.x > 1.0) g_sub = ivec2(floor(d * u_tmap.xy + 0.001));\n"   /* and keep the drawn picture's detail */
@@ -429,7 +458,8 @@ static const char *fs_src =
     "    vec4 t;\n"
     "    float lod = u_mmin == 7 ? log2(max(max(length(tdx), length(tdy)), 1e-6))\n"   /* a texture pack: by texels a pixel */
     "      : u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;\n"
-    "    if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
+    "    if (pic) t = samplep(uv, abs(tdx) + abs(tdy));\n"
+    "    else if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);\n"
     "    else {\n"
     "      bool inlin = u_mmin == 4 || u_mmin == 5 || u_mmin == 7, between = u_mmin == 3 || u_mmin == 5 || u_mmin == 7;\n"
     "      lod = min(lod, float(u_mxl));\n"
@@ -737,6 +767,7 @@ static void handoff_from(target *t, target *o) {
 extern int g_vkdev;
 /* the largest scale the device's textures allow: a target is TH (1024) lines of GS pixels */
 int vkd_max_dim(void);
+static int scale_cap = SCALE_MAX;   /* lower once an image did not fit in graphics memory: for this run, never saved */
 static int max_scale(void) {
     static int m;
     if (!m) {
@@ -746,7 +777,55 @@ static int max_scale(void) {
         if (m < SCALE_MAX) LOG("gs: this device's textures allow %dx at most\n", m);
         smax = m;
     }
+    if (m > scale_cap) smax = m = scale_cap;
     return m;
+}
+/* an image of the targets' scale. GS_FAIL_TARGET=c4: colour targets above 4x are refused; z4: depth; w4: the
+   colour-wrap copy (tests of the calls below) */
+static dtex scaled_tex(int w, int h, int fmt) {
+    static char kind; static int above = -1;
+    if (above < 0) { const char *e = getenv("GS_FAIL_TARGET"); kind = e ? *e : 0; above = e && *e ? atoi(e + 1) : 0; }
+    if (kind && S > above && kind == (fmt == DF_D32F ? 'z' : fmt == DF_RGBA32F ? 'w' : 'c')) return 0;
+    return dev_tex_new(w, h, fmt);
+}
+/* the copies effects need, at the targets' size; without one its effect is left out, and the scale goes down at the next present */
+static dtex fb_tex; static int fb_w, fb_h;   /* copy of a target that is drawn and sampled at once */
+static dtex wrap_tex, old_tex; static int wrap_w, wrap_h, old_w, old_h;   /* colour wrap and FBMSK (wrap_begin) */
+static void scratch_failed(void) {
+    if (S <= 1 || scale_cap < S) return;
+    scale_cap = S - 1;
+    LOG("gs: not enough graphics memory for an effect at 3D resolution %dx: %dx for this run (the setting is kept)\n", S, scale_cap);
+}
+static void scratch_free(void) {
+    dev_tex_free(fb_tex); dev_tex_free(wrap_tex); dev_tex_free(old_tex);
+    fb_tex = wrap_tex = old_tex = 0; fb_w = fb_h = wrap_w = wrap_h = old_w = old_h = 0;
+}
+static void target_fill(target *t) {   /* its picture from local memory */
+    dev_clear_color(t->tex, 0, 0, 0, 0);
+    target_upload(t, 0, 0, t->w, t->hmax);
+    u32 nr = (t->hmax + page_h(t->psm) - 1) / page_h(t->psm); t->clean = nr >= 32 ? ~0u : (1u << nr) - 1;   /* the GPU copy equals local memory */
+}
+/* A target or depth buffer did not fit in graphics memory: every target gives its drawing back to GS memory, and
+   all are made again at the largest scale that fits (those in use keep their place in tg[]: callers hold them).
+   Depth is lost, as at any scale change. The saved setting stays (Codex). */
+static void scale_down(void) {
+    int from = S;
+    for (int i = 0; i < NT; i++) if (tg[i].used) target_download(&tg[i]);   /* the one being made has nothing yet */
+    for (int ok = 0; !ok; ) {
+        for (int i = 0; i < NT; i++) if (tg[i].used) {
+            target *t = &tg[i];
+            dev_async_free(t); dev_tex_free(t->tex); t->tex = t->ztex = 0; memset(t->cap, 0, sizeof t->cap);
+        }
+        for (int i = 0; i < 16; i++) if (zt[i].used) { dev_tex_free(zt[i].tex); memset(&zt[i], 0, sizeof zt[i]); }
+        scratch_free();
+        if (S == 1) gpu_stop("There is not enough graphics memory, even at 1x 3D resolution");
+        S--; dev_finish();
+        ok = 1;
+        for (int i = 0; i < NT && ok; i++) if (tg[i].used) ok = (tg[i].tex = scaled_tex((int)(tg[i].w * S), TH * S, DF_RGBA8)) != 0;
+    }
+    scale_cap = S; max_scale();
+    LOG("gs: not enough graphics memory for 3D resolution %dx: %dx for this run (the setting is kept)\n", from, S);
+    for (int i = 0; i < NT; i++) if (tg[i].used) target_fill(&tg[i]);
 }
 static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
     target *t = 0;
@@ -782,11 +861,10 @@ static target *target_create(u32 fbp, u32 fbw, u32 psm, u32 rows) {
         if (ho && handoff_ok(o, fbp, fbw, psm)) continue;
         target_download(o); target_free(o);
     }
-    if (S > max_scale()) S = max_scale();   /* before the first target: nothing is made at S yet */
-    t->tex = dev_tex_new((int)(t->w * S), TH * S, DF_RGBA8);
-    dev_clear_color(t->tex, 0, 0, 0, 0);
-    target_upload(t, 0, 0, t->w, t->hmax);
-    { u32 nr = (t->hmax + page_h(psm) - 1) / page_h(psm); t->clean = nr >= 32 ? ~0u : (1u << nr) - 1; }   /* the GPU copy equals local memory */
+    if (!n_targets_made && S > max_scale()) S = max_scale();   /* only before the first target: the others are made at S (scratch_failed's lower limit waits for the present, Codex) */
+    t->tex = scaled_tex((int)(t->w * S), TH * S, DF_RGBA8);
+    if (!t->tex) scale_down();   /* makes t's too; the older targets below have given their drawing back */
+    target_fill(t);
     for (int i = 0; i < NT; i++) {
         target *o = &tg[i];
         if (!o->used || o == t || !overlaps(o, b0, b1)) continue;
@@ -816,8 +894,10 @@ static dtex depth_for(target *t, u32 zbp) {
     int k = 0;
     for (int i = 0; i < 16; i++) if (!zt[i].used) { k = i; break; }
     if (zt[k].used) dev_tex_free(zt[k].tex);
+    zt[k].used = 0;
+    dtex z; while (!(z = scaled_tex((int)(t->w * S), TH * S, DF_D32F))) scale_down();
     zt[k].used = 1; zt[k].zbp = zbp; zt[k].w = t->w; memset(zt[k].local, 0, sizeof zt[k].local);
-    zt[k].tex = dev_tex_new((int)(t->w * S), TH * S, DF_D32F);
+    zt[k].tex = z;
     dev_clear_depth(t->tex, zt[k].tex, 0.0f);
     t->ztex = zt[k].tex; t->zbp = zbp;
     if (g_log_gs) LOG("gs: new z buffer %x for target %x\n", zbp, t->fbp);
@@ -907,6 +987,7 @@ decode:;
     if (!e->used || e->tw != s->tw || e->th != s->th) {
         if (e->used) dev_tex_free(e->tex);
         e->tex = dev_tex_new((int)w, (int)h, DF_RGBA8);
+        if (!e->tex) { memset(e, 0, sizeof *e); return (tc_last = e)->tex; }   /* no memory now: not kept, so it is tried again (Codex) */
     }
     e->used = 1; e->tbp = s->tbp; e->tbw = s->tbw; e->tpsm = s->tpsm; e->tw = s->tw; e->th = s->th;
     e->cbp = s->cbp; e->cpsm = s->cpsm; e->csa = s->csa; e->clut_hash = s->clut_hash;
@@ -927,7 +1008,6 @@ static gs_vertex vb[MAXV];
 static u32 nv;
 static gs_draw_state cur;
 static int have;
-static dtex fb_tex; static int fb_w, fb_h;   /* copy of a target that is drawn and sampled at once */
 static u64 n_batches, n_draw_verts, n_culled, n_mip_batches, n_mip_skip0;
 /* 1x1 black: level 0 of a mipmapped batch that never samples it */
 static dtex dummy_tex(void) {
@@ -989,7 +1069,7 @@ void gsgl_draw(const gs_draw_state *st, const gs_vertex *v, u32 n, int same) {
  * whole channel) need the same treatment: such a batch is drawn into a float
  * copy of the target (no clamp), then a resolve pass writes back
  * (new mod 256 or clamped) & ~FBMSK | old & FBMSK. */
-static dtex wrap_tex, old_tex; static int wrap_w, wrap_h, old_w, old_h; static u64 n_wrap, n_bitmask;
+static u64 n_wrap, n_bitmask;
 static GLuint wprog; static GLint wu_dst, wu_src, wu_tex, wu_old, wu_wrap, wu_mask;
 /* Present with an area filter: each window pixel averages the source texels it
  * covers (up to 4x4 bilinear taps = 8x8 texels), so a picture rendered at
@@ -1092,24 +1172,27 @@ static const char *wfs_src =
 /* The scratch textures only grow: a larger attachment than the target is fine
  * (same origin, the viewport and scissor stay the target's). */
 static int srect_last[4];   /* the scissor of the batch being merged: the resolve writes only there (wrap_begin copied only that) */
-static void wrap_begin(target *t, int need_old, const int *rect) {
+static int wrap_begin(target *t, int need_old, const int *rect) {   /* 0: no memory for the copies */
     int w = t->w * S, h = TH * S;
     memcpy(srect_last, rect, sizeof srect_last);
     if (!wrap_tex || w > wrap_w || h > wrap_h) {
         if (wrap_tex) dev_tex_free(wrap_tex);
         if (w < wrap_w) w = wrap_w;
         if (h < wrap_h) h = wrap_h;
-        wrap_tex = dev_tex_new(w, h, DF_RGBA32F); wrap_w = w; wrap_h = h;
+        wrap_tex = scaled_tex(w, h, DF_RGBA32F); wrap_w = w; wrap_h = h;
+        if (!wrap_tex) { wrap_w = wrap_h = 0; scratch_failed(); return 0; }
     }
     if (need_old) {
         if (!old_tex || w > old_w || h > old_h) {
             int ow = w > old_w ? w : old_w, oh = h > old_h ? h : old_h;
             if (old_tex) dev_tex_free(old_tex);
             old_tex = dev_tex_new(ow, oh, DF_RGBA8); old_w = ow; old_h = oh;
+            if (!old_tex) { old_w = old_h = 0; scratch_failed(); return 0; }
         }
         dev_copy_rect(t->tex, rect[0], rect[1], old_tex, rect[0], rect[1], rect[2], rect[3]);
     }
     dev_copy_rect(t->tex, rect[0], rect[1], wrap_tex, rect[0], rect[1], rect[2], rect[3]);
+    return 1;
 }
 static void wrap_end(target *t, const int *cm, int wrap, u32 mask, int need_old) {
     u32 m4[4] = { need_old ? mask & 0xff : 0, need_old ? (mask >> 8) & 0xff : 0, need_old ? (mask >> 16) & 0xff : 0, need_old ? mask >> 24 : 0 };
@@ -1135,22 +1218,28 @@ static void fbo_forget(GLuint t) {
     for (int i = 0; i < nfbt; ) if (fbt[i].c == t || fbt[i].z == t) { glDeleteFramebuffers(1, &fbt[i].fbo); fbt[i] = fbt[--nfbt]; } else i++;
 }
 static dtex gl_dev_tex_new(int w, int h, int fmt) {
-    if (fmt == DF_D32F) return new_tex(w, h, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT);
-    if (fmt == DF_RGBA32F) return new_tex(w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT);
-    return new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    while (glGetError() != GL_NO_ERROR) {}   /* only this allocation's errors below */
+    GLuint t = fmt == DF_D32F ? new_tex(w, h, GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT)
+             : fmt == DF_RGBA32F ? new_tex(w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT) : new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    if (glGetError() != GL_NO_ERROR) { cglDeleteTextures(1, &t); LOG("gl: cannot make a %dx%d image\n", w, h); return 0; }
+    return t;
 }
 static void gl_dev_tex_free(dtex t) { if (!t) return; fbo_forget(t); cglDeleteTextures(1, &t); }
 static dtex gl_dev_tex_new_mips(int w, int h, int levels) {
+    while (glGetError() != GL_NO_ERROR) {}   /* only this allocation's errors below */
     GLuint t = new_tex(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);   /* bound */
     for (int l = 1; l < levels; l++) glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w >> l, h >> l, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (glGetError() != GL_NO_ERROR) { cglDeleteTextures(1, &t); return 0; }   /* out of memory: no half texture (Codex) */
     glTexParameteri(GL_TEXTURE_2D, 0x813D /* GL_TEXTURE_MAX_LEVEL */, levels - 1);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);   /* texelFetch of a level wants them all */
     return t;
 }
-static void gl_dev_tex_upload_level(dtex t, int level, int w, int h, const u32 *pix) {
+static int gl_dev_tex_upload_level(dtex t, int level, int w, int y, int rows, const u32 *pix) {
+    while (glGetError() != GL_NO_ERROR) {}
     cglBindTexture(GL_TEXTURE_2D, t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+    glTexSubImage2D(GL_TEXTURE_2D, level, 0, y, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, pix);
+    return glGetError() == GL_NO_ERROR;
 }
 static void gl_dev_tex_upload(dtex t, int x, int y, int w, int h, const u32 *pix) {
     cglBindTexture(GL_TEXTURE_2D, t);
@@ -1357,9 +1446,13 @@ int vkd_init(void); void vkd_end_frame(void);
 void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int ch, int vx, int vy, int vw, int vh, int filter, int repeat, dtex menu, const float *mrect);
 dtex dev_tex_new(int w, int h, int f) { return g_vkdev ? vkd_tex_new(w, h, f) : gl_dev_tex_new(w, h, f); }
 void dev_tex_free(dtex t) { if (g_vkdev) vkd_tex_free(t); else gl_dev_tex_free(t); }
-dtex vkd_tex_new_mips(int, int, int); void vkd_tex_upload_level(dtex, int, int, int, const u32 *);
+dtex vkd_tex_new_mips(int, int, int); int vkd_tex_upload_level(dtex, int, int, int, int, const u32 *);
 dtex dev_tex_new_mips(int w, int h, int levels) { return g_vkdev ? vkd_tex_new_mips(w, h, levels) : gl_dev_tex_new_mips(w, h, levels); }
-void dev_tex_upload_level(dtex t, int l, int w, int h, const u32 *p) { if (g_vkdev) vkd_tex_upload_level(t, l, w, h, p); else gl_dev_tex_upload_level(t, l, w, h, p); }
+size_t vkd_tex_need(int, int, int); size_t vkd_tex_retiring(void); void vkd_finish(void);
+size_t dev_tex_need(int w, int h, int levels) { return g_vkdev ? vkd_tex_need(w, h, levels) : 0; }
+size_t dev_tex_retiring(void) { return g_vkdev ? vkd_tex_retiring() : 0; }
+void dev_finish(void) { if (g_vkdev) vkd_finish(); else glFinish(); }
+int dev_tex_upload_level(dtex t, int l, int w, int y, int rows, const u32 *p) { return g_vkdev ? vkd_tex_upload_level(t, l, w, y, rows, p) : gl_dev_tex_upload_level(t, l, w, y, rows, p); }
 void dev_tex_upload(dtex t, int x, int y, int w, int h, const u32 *p) { if (g_vkdev) vkd_tex_upload(t, x, y, w, h, p); else gl_dev_tex_upload(t, x, y, w, h, p); }
 void dev_clear_color(dtex t, float r, float g, float b, float a) { if (g_vkdev) vkd_clear_color(t, r, g, b, a); else gl_dev_clear_color(t, r, g, b, a); }
 void dev_clear_depth(dtex c, dtex z, float v) { if (g_vkdev) vkd_clear_depth(c, z, v); else gl_dev_clear_depth(c, z, v); }
@@ -1568,6 +1661,9 @@ static void gsgl_flush_(void) {
     target *t = find_target(st.fbp, st.fbw, st.fpsm, &yoff);
     if (!t) t = target_create(st.fbp, st.fbw, st.fpsm, rows);
     else if (yoff + rows > t->hmax) target_grow(t, yoff + rows);
+    int need_z = (st.ztst != 1) || !st.zmsk;
+    if (need_z) depth_for(t, st.zbp);   /* here, as making either may lower S: everything below is in S */
+    if (snap) snap = S > 1 ? S : 0;
 
     u64 tc0 = __rdtsc();
     /* texture */
@@ -1606,8 +1702,8 @@ static void gsgl_flush_(void) {
                     if (fb_tex) dev_tex_free(fb_tex);
                     fb_tex = dev_tex_new(w, h, DF_RGBA8); fb_w = w; fb_h = h;
                 }
-                dev_copy_rect(t->tex, 0, 0, fb_tex, 0, 0, w, (int)(t->hmax * S)); n_selfcopy++;
-                tex = fb_tex;
+                if (fb_tex) { dev_copy_rect(t->tex, 0, 0, fb_tex, 0, 0, w, (int)(t->hmax * S)); n_selfcopy++; tex = fb_tex; }
+                else { scratch_failed(); tex = dummy_tex(); }
             }
         } else {
             tex = skip0 ? dummy_tex() : texture_from_memory(&st);
@@ -1627,7 +1723,6 @@ static void gsgl_flush_(void) {
     /* target + depth */
     dev_batch B; memset(&B, 0, sizeof B);
     B.color = t->tex; B.vw = (int)(t->w * S); B.vh = TH * S;
-    int need_z = (st.ztst != 1) || !st.zmsk;
     if (need_z) {
         dtex z = depth_for(t, st.zbp);
         t->ztex = z; t->zbp = st.zbp;
@@ -1705,8 +1800,8 @@ static void gsgl_flush_(void) {
     static int no_wrap = -1; if (no_wrap < 0) no_wrap = getenv("GS_NO_WRAP") != 0;   /* GS_NO_WRAP=1: clamp as before (comparison) */
     int wrap = st.abe && !st.colclamp && !no_wrap;
     int merge = (g_vkdev || wprog) && (wrap || bitmask);
+    if (merge) merge = wrap_begin(t, bitmask != 0, srect);
     if (merge) {
-        wrap_begin(t, bitmask != 0, srect);
         B.color = wrap_tex;   /* the batch goes into the float copy; the viewport stays the target's */
         if (wrap && !n_wrap++) LOG("gs: colour wrap (COLCLAMP 0) drawing at frame %llu\n", (unsigned long long)g_frame);
         if (bitmask && !n_bitmask++) LOG("gs: FBMSK %08x (bits inside channels) at frame %llu\n", st.fbmsk, (unsigned long long)g_frame);
@@ -1890,12 +1985,10 @@ int gsgl_row_depth_async(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, void *owner) 
     for (u32 c = x; c < x + 32; c++) if (z->local[c]) return 0;   /* local memory holds these: the waiting path syncs them */
     return vkd_read_depth_async(t->ztex, (int)(x * S), (int)(y * S), (int)(32 * S), S, owner, 0) ? S : 0;
 }
-/* 1 and out filled (Z as gsgl_sync_z stores it) once the read for owner landed;
-   -1 if it never will (its submit failed); 0 not yet */
-int vkd_async_lost(void *, int);
+/* 1 and out filled (Z as gsgl_sync_z stores it) once the read for owner landed; 0 not yet */
 int gsgl_row_depth_poll(void *owner, int s, u32 out[32]) {
     const float *d = vkd_async_peek(owner, 0);
-    if (!d) { if (vkd_async_lost(owner, 0)) { vkd_async_release(owner, 0); return -1; } return 0; }
+    if (!d) return 0;
     for (u32 xx = 0; xx < 32; xx++) {
         double v = (double)d[xx * (u32)s] * 4294967296.0;
         out[xx] = v <= 0 ? 0 : v >= 4294967295.0 ? 0xffffffffu : (u32)(v + 0.5);
@@ -2054,6 +2147,7 @@ static void apply_scale(int s) {
     gsgl_flush();
     for (int i = 0; i < NT; i++) if (tg[i].used) { target_download(&tg[i]); target_free(&tg[i]); }
     for (int i = 0; i < 16; i++) if (zt[i].used) { dev_tex_free(zt[i].tex); memset(&zt[i], 0, sizeof zt[i]); }
+    scratch_free();   /* made at the old scale */
     LOG("gs: 3D resolution %dx -> %dx\n", S, s);
     S = s;
 }
@@ -2062,7 +2156,9 @@ static void apply_scale(int s) {
 static int fsr_applies(float in_w, float in_h, int out_w, int out_h) { return out_h > in_h && in_w < 1.5f * out_w; }
 
 /* The smallest internal resolution that gives the picture on screen at least one rendered pixel per screen pixel.
- * The display is 512 x 224 GS pixels, so the lines decide: 1440 lines of picture need 7x, 960 need 5x. */
+ * The display is 512 x 224 GS pixels: 1440 lines of picture need 7x, 960 need 5x; at 32:9 the width decides.
+ * 7x at most: 8x did not hold 60 pictures a second at 32:9 even on an RX 7900 XTX. It can still be chosen. */
+#define MATCH_MAX 7
 static int match_scale(int cw, int ch) {
     int ws_active(void); void ws_aspect(int, int *, int *);
     int an, ad; ws_aspect(ws_active(), &an, &ad);
@@ -2070,7 +2166,7 @@ static int match_scale(int cw, int ch) {
     if (vh > ch) { vh = ch; vw = ch * an / ad; }
     if (g_cfg.stretch) { vw = cw; vh = ch; }
     int sx = (vw + 511) / 512, sy = (vh + 223) / 224, s = sx > sy ? sx : sy;
-    return s < 1 ? 1 : s > SCALE_MAX ? SCALE_MAX : s;
+    return s < 1 ? 1 : s > MATCH_MAX ? MATCH_MAX : s;
 }
 
 /* the in-game menu over the picture (menu.c draws the bitmap) */
@@ -2212,7 +2308,9 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             if (ww) g_shot_request = shot;   /* a request vkd_present skipped (swapchain rebuilt) is not taken later (Codex); F9 does not work then */
         }
         LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
-        vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.filter, vsync_interval > 0 ? vsync_interval : 1, menu_tex, mrect);
+        /* once, also on a 120 to 240 Hz screen: kernel.c's timer keeps 60 a second. Shown 4 times a frame at 240 Hz, each
+           waiting its turn, one late refresh held up the game (user's hand test: 687 of 1826 frames over 50 ms) */
+        vkd_present(src, u0, v0, u1, v1, cw, ch, (cw - vw) / 2, (ch - vh) / 2, vw, vh, g_cfg.filter, 1, menu_tex, mrect);
         QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
         swap_wait_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart;
         static LARGE_INTEGER last; static int have_last;
@@ -2390,6 +2488,7 @@ static void choose_vsync(void) {
 }
 int gsgl_vsync_paced(void) { return vsync_interval > 0; }
 /* the graphics thread (gsthread.c) takes the context over from the EE thread */
+int gsgl_gl_active(void) { return glrc && !g_vkdev; }
 void gsgl_unbind_context(void) { if (!g_vkdev) wglMakeCurrent(NULL, NULL); }
 void gsgl_bind_context(void) { if (g_vkdev) return; if (!wglMakeCurrent(dc, glrc)) LOG("gs: cannot make the GL context current on the graphics thread\n");  cgl_reset(); }
 double gsgl_swap_wait_ms(void) { return swap_wait_ms; }
@@ -2454,7 +2553,12 @@ int gsgl_init(int show_window, int scale) {
     { extern volatile DWORD g_wnd_thread; g_wnd_thread = GetCurrentThreadId(); }   /* gsthread.c: its waits serve sent messages */
     if (shown && g_cfg.fullscreen) set_fullscreen(wnd, 1);
     if (g_vkdev) {   /* Vulkan draws: no OpenGL at all */
-        if (shown && !gsvk_attach(wnd)) LOG("vk: cannot present to the window\n");
+        if (shown && !gsvk_attach(wnd)) {   /* the device already draws: no way back to OpenGL in this run, and no black window (Codex) */
+            LOG("vk: cannot present to the window: the game ends\n");
+            MessageBoxA(NULL, "Vulkan cannot show the picture in the game's window.\n\nChoose OpenGL for Renderer in RecompLauncher (or renderer = opengl in wrc.ini), then start the game again.",
+                        "WRC: graphics", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            return 0;
+        }
         LOG("gs: Vulkan, scale %dx, window on %s%s\n", S, mon_found ? mon_name : "the default monitor", mon_found == 2 ? " (Dell 3440x1440)" : "");
         gsgl_pump();
         return 1;

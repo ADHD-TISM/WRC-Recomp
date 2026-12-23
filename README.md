@@ -48,7 +48,7 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   with vibration, a dead zone setting and button remapping; two players in split
   screen, on 2 pads or with player 1 on the keyboard. See "Gamepads" below.
 - 60 fps in real time on the stages tried, on a fast PC; resolution up to
-  8x or matched to the screen, with menus and HUD at PS2 or 3D resolution; six picture filters (FSR 1
+  8x (it starts at 2x; "Match screen" picks what a wide or large screen needs, 7x at most), with menus and HUD at PS2 or 3D resolution; six picture filters (FSR 1
   and FXAA among them), 16:9, 21:9 and 32:9 widescreen (the HUD keeps its shape; menus and videos at
   4:3), windowed or full screen, V-Sync.
 - An in-game settings menu (Esc, or Select+Start on a pad).
@@ -84,11 +84,14 @@ settings go in `wrc.ini` in the game's folder.
 
 To make the larger pictures with a model, get
 [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0) (BSD 3-Clause; not part of
-this project) and run, with Python 3:
+this project) and run, with Python 3, the tool the setup step put in the game's data folder (the folder RecompLauncher
+keeps the game in; it holds `game` and `wrcrecomp`):
 
 ```
-python -I wrcrecomp\tools\hdpack.py "<game folder>" --upscaler "<path>\realesrgan-ncnn-vulkan.exe"
+python -I "<data folder>\wrcrecomp\tools\hdpack.py" "<data folder>\game" --upscaler "<path>\realesrgan-ncnn-vulkan.exe"
 ```
+
+Without a Python of your own, use the one in the launcher's folder: `"<launcher folder>\python\python.exe"`.
 
 It adds the original grain back, keeps tiles without seams, and leaves the pictures listed in `textures\keep.txt`
 (one hash a line) to a plain enlargement.

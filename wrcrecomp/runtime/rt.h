@@ -2,9 +2,13 @@
 #pragma once
 #include "ee.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 extern int g_log_sys, g_log_io, g_turbo;
 extern u64 g_frame;
+
+extern int g_exit_code;   /* main.c on_exit_report ends an OpenGL run with it */
+#define exit(c) (exit)(g_exit_code = (c))
 
 #define LOG(...) do { fprintf(stderr, __VA_ARGS__); } while (0)
 

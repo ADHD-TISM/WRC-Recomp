@@ -107,6 +107,7 @@ static void value_text(int i, char *out, size_t n) {
     case IT_SCALE:
         if (gsgl_scale_match() && gsgl_scale_pending()) snprintf(out, n, "Match, on resume");
         else if (gsgl_scale_match()) snprintf(out, n, "Match screen (%dx)", gsgl_scale());
+        else if (gsgl_scale() > gsgl_scale_max()) snprintf(out, n, "%dx (%dx in use)", gsgl_scale(), gsgl_scale_max());   /* too little graphics memory, this run */
         else snprintf(out, n, "%dx%s%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : "", gsgl_scale_pending() ? ", on resume" : "");
         break;
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "At 3D resolution" : "Original"); break;
@@ -149,7 +150,7 @@ static void change(int i, int dir) {
     case IT_FULL: gsgl_set_fullscreen(!gsgl_is_fullscreen()); break;
     case IT_VSYNC: g_cfg.vsync = !g_cfg.vsync; gsgl_recheck_vsync(); break;
     case IT_SCALE: {   /* 1..the device's largest (8), then match screen */
-        int max = gsgl_scale_max(), s = (gsgl_scale_match() ? max + 1 : gsgl_scale()) + dir;
+        int max = gsgl_scale_max(), s = (gsgl_scale_match() ? max + 1 : gsgl_scale() > max ? max : gsgl_scale()) + dir;
         if (s < 1) s = max + 1;
         if (s > max + 1) s = 1;
         gsgl_request_scale(s > max ? SCALE_MATCH : s); break; }
@@ -208,7 +209,7 @@ static void snapshot(void) {
     if (!same) touched();   /* the presenting thread draws and uploads it again */
 }
 
-/* debug: MENU_DUMP=<file.ppm> saves the remap and About pages each time they are drawn */
+/* debug: MENU_DUMP=<file.ppm> saves the page each time it is drawn */
 static void menu_dump(const u32 *pix, int w, int h) {
     static int init; static const char *d; if (!init) { init = 1; d = getenv("MENU_DUMP"); }
     FILE *f = d ? fopen(d, "wb") : 0;
@@ -331,6 +332,7 @@ void menu_render(u32 *pix) {
         u32 c = bits[k];
         pix[k] = ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | (232u << 24);
     }
+    menu_dump(pix, w, h);
 }
 
 /* ---- input --------------------------------------------------------------------------- */

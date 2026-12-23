@@ -77,6 +77,17 @@ vec4 samplel(int l, vec2 uv0, bool lin) {
   vec2 p = uv - 0.5; ivec2 i = ivec2(floor(p)); vec2 f = p - floor(p);
   return floor(mix(mix(fetchl(l, i), fetchl(l, i + ivec2(1, 0)), f.x), mix(fetchl(l, i + ivec2(0, 1)), fetchl(l, i + ivec2(1, 1)), f.x), f.y));
 }
+vec4 fetchp(ivec2 h) {
+  ivec2 c = ivec2(floor(vec2(h) / u_tmap.xy)), m = ivec2(u_tsize) - 1;
+  g_sub = h - c * ivec2(u_tmap.xy);
+  if (u_wrap.x == 1) { if (c.x < 0) g_sub.x = 0; if (c.x > m.x) g_sub.x = int(u_tmap.x) - 1; }
+  if (u_wrap.y == 1) { if (c.y < 0) g_sub.y = 0; if (c.y > m.y) g_sub.y = int(u_tmap.y) - 1; }
+  return fetch(c);
+}
+vec4 samplep(vec2 uv, vec2 w) {
+  vec2 q = (uv - 0.5) * u_tmap.xy + 0.5 * step(vec2(1.5), w * u_tmap.xy); ivec2 i = ivec2(floor(q)); vec2 f = q - floor(q);
+  return floor(mix(mix(fetchp(i), fetchp(i + ivec2(1, 0)), f.x), mix(fetchp(i + ivec2(0, 1)), fetchp(i + ivec2(1, 1)), f.x), f.y) + 0.01);
+}
 bool atest(float a) {
   int ia = int(a);
   if (u_atst == 0) return false; if (u_atst == 1) return true;
@@ -89,7 +100,8 @@ void main() {
   if (u_tme == 1) {
     vec2 uv = u_fst == 1 ? v_tex.xy : v_tex.xy / v_tex.z * u_tsize;
     vec2 tdx = dFdx(uv), tdy = dFdy(uv);
-    if (u_snap > 1) {
+    bool pic = u_tmap.x > 1.0 && u_linear == 1 && u_fst == 1 && u_mxl == 0;
+    if (u_snap > 1 && !pic) {
       ivec2 k = ivec2(gl_FragCoord.xy) % u_snap; vec2 d = dFdx(uv) * float(k.x) + dFdy(uv) * float(k.y);
       uv -= d;
       if (u_tmap.x > 1.0) g_sub = ivec2(floor(d * u_tmap.xy + 0.001));
@@ -97,7 +109,8 @@ void main() {
     vec4 t;
     float lod = u_mmin == 7 ? log2(max(max(length(tdx), length(tdy)), 1e-6))
       : u_lcm == 1 ? u_mipk : log2(1.0 / max(abs(u_fst == 1 ? 1.0 : v_tex.z), 1e-30)) * float(1 << u_mipl) + u_mipk;
-    if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);
+    if (pic) t = samplep(uv, abs(tdx) + abs(tdy));
+    else if (u_mxl == 0 || lod <= 0.0) t = samplel(0, uv, u_linear == 1);
     else {
       bool inlin = u_mmin == 4 || u_mmin == 5 || u_mmin == 7, between = u_mmin == 3 || u_mmin == 5 || u_mmin == 7;
       lod = min(lod, float(u_mxl));

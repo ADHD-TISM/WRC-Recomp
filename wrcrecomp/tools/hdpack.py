@@ -18,39 +18,79 @@ enlarged by plain bicubic resampling. --plain does that for every picture (no up
 
 Standard library only. The pack is made from the game's art: it stays on your PC.
 """
-import argparse, concurrent.futures, os, shlex, shutil, struct, subprocess, sys, tempfile, zlib
+import argparse, collections, concurrent.futures, hashlib, os, shlex, shutil, struct, subprocess, sys, tempfile, zlib
 
 K = 4           # the size factor (texpack.c accepts 2, 4, 8)
 PAD = 16        # wrapped border, in original pixels
 GRAIN = 0.7     # how much of the original's fine grain goes back over the model's picture
 BLEED = 8       # passes that carry colour into fully transparent pixels
+MAX_SRC = 1024          # a dumped texture is 1024 wide or tall at most (the GS limit)
+MAX_OUT = (MAX_SRC + 2 * PAD) * K   # the upscaler's picture of the largest padded dump
+WORKER_MEMORY = 1 << 30 # memory one worker may need for the largest picture (pure Python lists of floats)
 
 
-def read_png(path):
-    """(width, height, RGBA bytes) of an 8-bit RGB or RGBA PNG."""
+def load_png(path, max_side=MAX_OUT):
+    """The bytes of a PNG file, read once. The header comes first: the sides and the file size it allows are checked
+    before the rest is read (Codex). Anything wrong is a ValueError."""
     with open(path, "rb") as f:
-        b = f.read()
-    if b[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("%s is not a PNG" % path)
-    i, idat, head = 8, [], None
-    while i + 8 <= len(b):
+        b = f.read(33)
+        if b[:8] != b"\x89PNG\r\n\x1a\n" or len(b) < 33 or b[12:16] != b"IHDR":
+            raise ValueError("%s is not a PNG" % path)
+        w, h = struct.unpack_from(">II", b, 16)
+        if not (0 < w <= max_side and 0 < h <= max_side):
+            raise ValueError("%s is %dx%d: %d at most" % (path, w, h, max_side))
+        cap = h * (w * 4 + 1) * 102 // 100 + (1 << 20)   # even stored (uncompressed) blocks fit in this
+        if os.path.getsize(path) > cap:
+            raise ValueError("%s is larger than a %dx%d picture can be" % (path, w, h))
+        return b + f.read(cap)
+
+
+def read_png(path, max_side=MAX_OUT):
+    return decode_png(load_png(path, max_side), path)
+
+
+def decode_png(b, path):
+    """(width, height, RGBA bytes) of load_png's 8-bit RGB or RGBA picture. Anything wrong with it is a ValueError;
+    path is only for the message."""
+    i, idat, head, ended = 8, [], None, False
+    while i + 12 <= len(b):
         n = struct.unpack_from(">I", b, i)[0]
+        if i + 12 + n > len(b):
+            raise ValueError("%s: a chunk runs past the end of the file" % path)
         t, d = b[i + 4:i + 8], b[i + 8:i + 8 + n]
+        if zlib.crc32(d, zlib.crc32(t)) != struct.unpack_from(">I", b, i + 8 + n)[0]:
+            raise ValueError("%s: a chunk is damaged" % path)
         i += 12 + n
-        if t == b"IHDR":
+        if t == b"IHDR" and n == 13 and not head:   # the first one: load_png checked its sides
             head = struct.unpack_from(">IIBBBBB", d)
         elif t == b"IDAT":
             idat.append(d)
+        elif t == b"IEND":
+            ended = True
+            break
+    if not head:
+        raise ValueError("%s has no header" % path)
+    if not ended:   # the file was cut off, if only after its last row (Codex)
+        raise ValueError("%s: its end is missing" % path)
     w, h, depth, ct, _, _, lace = head
     if depth != 8 or ct not in (2, 6) or lace:
         raise ValueError("%s: only plain 8-bit RGB and RGBA PNG files are read" % path)
     bpp = 4 if ct == 6 else 3
     stride = w * bpp
-    raw = zlib.decompress(b"".join(idat))
+    need = h * (stride + 1)
+    try:
+        z = zlib.decompressobj()
+        raw = z.decompress(b"".join(idat), need + 1)   # never more than the picture can hold
+    except zlib.error as e:
+        raise ValueError("%s: %s" % (path, e))
+    if len(raw) != need or not z.eof:   # all the rows, and a complete stream (Codex)
+        raise ValueError("%s: %d bytes of pixels%s, not %d" % (path, len(raw), "" if z.eof else " (cut off)", need))
     prev, out, k = bytearray(stride), bytearray(), 0
     for _y in range(h):
         kind, line = raw[k], bytearray(raw[k + 1:k + 1 + stride])
         k += 1 + stride
+        if kind > 4:
+            raise ValueError("%s: unknown row filter %d" % (path, kind))
         if kind == 1:
             for x in range(bpp, stride):
                 line[x] = (line[x] + line[x - bpp]) & 255
@@ -212,36 +252,55 @@ def add_grain(w, h, big, rgba, k, strength, wrap=(True, True)):
         big[c::4] = bytes(min(255, max(0, v + add[g])) for v, g in zip(big[c::4], d))
 
 
+def bounded_map(ex, fn, jobs, limit):
+    """ex.map in order, with at most limit jobs submitted at a time (not the whole list at once: Codex)."""
+    pending = collections.deque()
+    for j in jobs:
+        pending.append(ex.submit(fn, j))
+        if len(pending) >= limit:
+            yield pending.popleft().result()
+    while pending:
+        yield pending.popleft().result()
+
+
 # the per-picture work, each in a worker process (module-level, so Windows can start them)
 def _do_plain(job):
     src, dst = job
     try:
-        w, h, px = read_png(src)
+        w, h, px = read_png(src, MAX_SRC)
         write_png(dst, w * K, h * K, plain(w, h, px, K))
-    except (OSError, ValueError, zlib.error) as e:
-        return str(e)
+    except (OSError, ValueError, MemoryError) as e:
+        return str(e) or type(e).__name__
 
 
 def _do_before(job):
-    """The dumped picture, made ready for the upscaler; returns what is needed afterwards."""
+    """The dumped picture, made ready for the upscaler; returns the few numbers needed afterwards (the pixels are
+    read again then, so the main process holds no pictures: Codex)."""
     src, dst = job
     try:
-        w, h, px = read_png(src)
+        data = load_png(src, MAX_SRC)   # hashed and decoded from the same bytes (Codex)
+        digest = hashlib.sha256(data).hexdigest()
+        w, h, px = decode_png(data, src)
         colour = bleed(w, h, px)
         wrap = tiles(w, h, colour)
         pw, ph, padded, q, r = pad_edges(w, h, colour, PAD, wrap)
         opaque = bytearray(padded)
         opaque[3::4] = b"\xff" * (pw * ph)
         write_png(dst, pw, ph, bytes(opaque))
-        return None, (w, h, pw, ph, q, r, px[3::4], colour, wrap)
-    except (OSError, ValueError, zlib.error) as e:
-        return str(e), None
+        return None, (w, h, pw, ph, q, r, wrap, digest)
+    except (OSError, ValueError, MemoryError) as e:
+        return str(e) or type(e).__name__, None
 
 
 def _do_after(job):
     """The upscaled picture: the border cut off, the alpha put back."""
-    src, dst, grain, (w, h, pw, ph, q, r, alpha, colour, wrap) = job
+    orig, src, dst, grain, (w, h, pw, ph, q, r, wrap, digest) = job
     try:
+        data = load_png(orig, MAX_SRC)
+        if hashlib.sha256(data).hexdigest() != digest:   # edited while the model ran: the picture and its alpha would not match (Codex)
+            raise ValueError("%s changed while the pack was made" % orig)
+        ow, oh, opx = decode_png(data, orig)
+        alpha, colour = opx[3::4], bleed(w, h, opx)
         W, H, px = read_png(src)
         if (W, H) != (pw * K, ph * K):
             raise ValueError("the upscaler made %dx%d, not %dx%d" % (W, H, pw * K, ph * K))
@@ -249,8 +308,26 @@ def _do_after(job):
         add_grain(w, h, big, colour, K, grain, wrap)
         big[3::4] = enlarge(w, h, alpha, K, linear=True, wrap=wrap)
         write_png(dst, w * K, h * K, bytes(big))
-    except (OSError, ValueError, zlib.error) as e:
-        return str(e)
+    except (OSError, ValueError, MemoryError) as e:
+        return str(e) or type(e).__name__
+
+
+def workers():
+    """As many worker processes as the processor has and the free memory allows (Codex)."""
+    free = 0
+    try:
+        import ctypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in (
+                "phys", "avail", "pagefile", "availpage", "virt", "availvirt", "ext")]
+        m = MS(); m.len = ctypes.sizeof(MS)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            free = m.avail
+    except (ImportError, AttributeError, OSError):
+        pass
+    by_memory = max(1, free // WORKER_MEMORY) if free else 4
+    return max(1, min(61, os.cpu_count() or 2, by_memory))
 
 
 def main(argv):
@@ -294,8 +371,10 @@ def main(argv):
                 print("%s %d / %d" % (label, i + 1, len(names)), flush=True)
         return bad
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=min(61, os.cpu_count() or 2)) as ex:
-        failed += report("plain", soft, ex.map(_do_plain, [(os.path.join(dump, n), os.path.join(pack, n)) for n in soft]))
+    n_workers = workers()
+    print("%d worker processes" % n_workers, flush=True)
+    with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as ex:
+        failed += report("plain", soft, bounded_map(ex, _do_plain, [(os.path.join(dump, n), os.path.join(pack, n)) for n in soft], 2 * n_workers))
         if model:
             work = tempfile.mkdtemp(prefix="hdpack-")
             try:
@@ -303,7 +382,7 @@ def main(argv):
                 os.makedirs(src)
                 os.makedirs(dst)
                 info, errors = {}, []
-                for n, (e, got) in zip(model, ex.map(_do_before, [(os.path.join(dump, n), os.path.join(src, n)) for n in model])):
+                for n, (e, got) in zip(model, bounded_map(ex, _do_before, [(os.path.join(dump, n), os.path.join(src, n)) for n in model], 2 * n_workers)):
                     errors.append(e)
                     if got:
                         info[n] = got
@@ -316,7 +395,8 @@ def main(argv):
                     print("the upscaler ended with %d" % rc)
                     return 1
                 done = list(info)
-                failed += report("finished", done, ex.map(_do_after, [(os.path.join(dst, n), os.path.join(pack, n), a.grain, info[n]) for n in done]))
+                failed += report("finished", done, bounded_map(ex, _do_after, [(os.path.join(dump, n), os.path.join(dst, n), os.path.join(pack, n), a.grain, info[n])
+                                                                          for n in done], 2 * n_workers))
             finally:
                 shutil.rmtree(work, ignore_errors=True)
     print("done: %d pictures in %s, %d failed" % (len([n for n in os.listdir(pack) if n.endswith(".png")]), pack, failed))

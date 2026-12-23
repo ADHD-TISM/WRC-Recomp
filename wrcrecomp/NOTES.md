@@ -960,3 +960,93 @@ name moved into launcher/game.json:
   route is 17/17 identical to heapw3 on Vulkan and OpenGL. The disc folder
   holds the dev HD pack (1350 pictures), so golden runs need
   texture_pack=0 (work/scripts/ref.sh sets it).
+
+## v0.1.10: texture path, graphics failures, card choice, doubled detail, 240 Hz (2026-12-18 to 23)
+- texpack.c: read pictures that are drawn are admitted once a present, in the order they were read (admit_ready),
+  independent of the upload allowance: room one waits for is left alone by those after it, so small pictures
+  cannot starve a large one. One waits HOLD_READY (120) presents at most, then gives its pixels back. make_room
+  frees only the shortfall under texture_memory and waits until Vulkan has really freed it (dev_tex_retiring,
+  counted in slot_retire; OpenGL does not say, so there a freed image stops counting at once). One that can never fit is refused once (P_BAD). Admitted uploads (P_UPLOAD) are filled in
+  2 MB bands a frame in admission order from texpack_frame, on or off screen, and published with the last band. The size Vulkan
+  asks for (dev_tex_need, before anything is allocated) is charged.
+- gs_gl.c / gs_vk.c: a mip image that cannot be made (GL error, Vulkan memory, bind or view) is freed and
+  reported; level uploads go in row bands (a 64 MB level no longer overflows the 64 MB staging buffer).
+- texpack.c png_read: the size must be 2, 4 or 8 times the original before the pixels are decoded.
+- tools/hdpack.py: header first (sides: 1024 for dumps, 4224 for the upscaler's output; file size derived
+  from them), complete zlib stream required, row filters checked, every bad file reported alone; workers
+  bounded by free memory, jobs submitted a few at a time, the parent keeps only numbers; a source edited
+  while the model runs is refused (SHA-256).
+- New installs still start at 2x (the user's decision: weaker graphics cards are not tested). Match screen stays a
+  choice in the menu and the launchers, for sharper wide screens.
+- README: the hdpack command for an installed copy.
+- Checked: pack-off route 17/17 = heapw3 (Vulkan, OpenGL); pack on 115-170 pictures, no drops at 1024 MB;
+  texture_memory = 64: peak at the limit, pictures dropped instead; hdpack self-check (12 cases) and
+  end to end (plain and model, a corrupt file reported alone).
+- gs_vk.c: a failed submit, fence wait or command buffer, or a lost device, ends the game with a log line and a
+  message (gpu_stop, exit code 9). There is no going on after one: the commands never ran, but the image layouts
+  and contents kept on the CPU say they did. A save being written at that moment is lost; the last finished one stays.
+- gs_gl.c scale_down: a target or depth buffer that does not fit in graphics memory lowers the 3D resolution for
+  this run (all targets go back to GS memory and are made again at the next lower scale that fits); a missing
+  copy for an effect leaves that effect out and lowers it at the next present. The saved setting is not touched.
+  A driver that pages to system memory instead of refusing is slow, not caught by this.
+- Known limits: a pack picture waiting behind an older one can throw out unused pictures without getting room
+  itself; if Vulkan cannot say how much memory a picture needs, its pixels are counted, which can pass
+  texture_memory slightly.
+- Test switches: GS_FAIL_TARGET=c4 (z4, w4): colour (depth, colour-wrap) images above 4x are refused;
+  VK_FAIL_SUBMIT=9000: the 9000th submit fails for lack of memory; -9000: it loses the device.
+- tools/hdpack.py: chunk CRCs and IEND are required; each stage reads its source once and hashes and decodes
+  those bytes.
+- Checked with the loader alone (fake device, real PNGs): limit kept, too large refused, failed image /
+  band never published and freed, only the shortfall evicted, no image made on credit while the window is
+  minimised, a large picture gets its turn among small ones that change every frame (the old code never showed it), a 4096 picture seen 20 presents at a time
+  finishes, 2 MB a present at most.
+- Speed (AMD 7900 XTX, full screen on a 3440x1440 screen, --turbo, stage start, average ms per frame after 6600;
+  60 fps has 16.7), Vulkan with the pack at 32:9, 3 runs each, taken in turns, nothing else busy: 7x 12.5-12.9
+  (0-2 gaps over 20 ms in 1500 frames), 8x 15.1-15.3 (9-30 gaps). One run each: 32:9 4x 9.7, 21:9 4x 9.3 and
+  7x 11.0; OpenGL, no pack, 21:9 2x 12.7, 4x 13.1, 7x 14.0. The same setting moves by 1-5 ms with what else the PC
+  does: compare only runs taken in turns. So Match screen stops at 7x (MATCH_MAX). Weaker cards not tried.
+  The final build (22:31, 3 runs, no other game open): 7x 11.3-11.7 ms, 0-4 gaps.
+- Real-time runs of a whole stage on 2026-12-18 (night) are not usable as a comparison: the same settings gave
+  2% and 32% of frames over 17 ms. Cause not known; another game may have been open, which was not recorded.
+- Whole stage in real time, 32:9, 5120x1369 window, Match screen (7x), pack on: 39 of 12240 frames over 17 ms,
+  none over 50 ms, 3 underruns.
+- OpenGL closing, fixed: AMD's driver (atio6axx.dll) could spin while Windows unloaded it, after all of the game's
+  own exit work (stack: main.c exit > LdrShutdownProcess > atio6axx). The game stayed open and could not be ended
+  with taskkill /F, only by a restart. on_exit_report (main.c, the last exit handler) now ends an OpenGL run with
+  TerminateProcess. Old code: 3 of 3 runs of 9000 frames hung; now 5 of 5 close. A card made from empty has the
+  same 17 files, byte for byte, as a Vulkan run's. exit() is a macro (rt.h) so the exit code is kept.
+- Not explained: 6 of 17 scripted Vulkan timing runs ended with no closing statistics on 2026-12-18
+  (13:29-13:57); no crash dump, no driver reset logged, their logs lost. None of the 20 or so runs since.
+- Vulkan on NVIDIA: the self-test wanted 0.5 drawn as exactly 128; a GTX 1080 gives 127 (0.5 * 255 = 127.5, Vulkan
+  allows either), so every release since v0.1.5 fell back to OpenGL there. It now allows 1 of 255 a channel.
+- Card choice (gs_vk.c pick_device): the first card in Windows' own order for this program (IDXGIFactory6, by speed, or
+  by low power if chosen in Windows' graphics settings) that can show a window, tried on a small hidden one. Without
+  that order: discrete, integrated, then most memory; drawing on the processor comes last. Not the first card Vulkan
+  lists: NVIDIA's driver layer (VK_LAYER_NV_optimus) puts its card first for a program named wrc.exe. One certain card
+  chosen in Windows 11 follows Windows' unspecified order: not tried.
+- If no card can show a window, OpenGL draws. If the game's own window is refused later, a message says to choose
+  OpenGL and the game ends with code 5 (it stayed black before). Tests: VK_FAIL_PRESENT=1 and =2.
+- 2026-12-22, from an outside read-through (Antigravity), four small fixes: the menu shows "7x (4x in use)" after a drop
+  for graphics memory, and Left/Right go on from the scale in use; a lost window surface is made again (tests:
+  VK_FAIL_PRESENT=3; if that fails, gpu_stop); `scale = 4x` in wrc.ini is taken, and a value that is no scale is
+  logged; mc.c checks the path length and the memory it asks for. MENU_DUMP saves the main page too.
+- Vsync on a 240 Hz screen, fixed (user's hand test, 2026-12-23): Vulkan showed each picture hz/60 times and waited for
+  each. At 240 Hz, 5120x1440, that held up the game: 1354 of 1826 frames over 17 ms, all 1140 of a repeat. Now once;
+  the timer (kernel.c pace) keeps 60 a second. A race there: 0 of 5340 late. v0.1.9 has the same code. OpenGL still
+  waits hz/60 refreshes in one swap: 5 of 1140 over 25 ms. 120 and 180 Hz not tried.
+- Known limits: a texture or effect copy that gets no memory is asked for again at every draw that needs it.
+- GTX 1080 checked: route pictures at 4x within 2 of 255 of the RX 7900 XTX's, but for 18 pixels on edges in one;
+  pack on, saves the same, menu, full screen, 2x to 3x, menu exit, failed submit. Speed not known: the card here has 1
+  PCIe lane of 16 and no screen (2x race: 15.7 ms a frame without a window, about 30 in a 3440x1440 one).
+- Known, not fixed: at 3x, 5x and 7x, menus and HUD drawn at 1x can take the next texel (a tie in gs_draw.frag's u_snap
+  sampling): 3x menus differ from 1x in up to 28,000 pixels on the RX 7900 XTX, 45,000 on the GTX 1080. 2x is the same on both.
+- Doubled fine detail above 1x, fixed (gs_gl.c fs_src and shaders/gs_draw.frag, samplep): WRC copies each finished
+  frame (fb 700, 448 lines) to the display (fb 0) with the linear filter and equal coordinates, so the GS blends each
+  pixel half and half with its left neighbour. samplel() took that neighbour S samples away in the scaled picture, so
+  everything showed twice, 10 screen pixels apart at 32:9, 5120 wide. A drawn picture read flat (FST) with the linear
+  filter now blends neighbouring samples; where 2 rows go into 1, those 2. The half-size copies of the distance blur
+  take the same path, so far scenery is sharper above 1x.
+  Checked: 1x identical to before (17 pictures), Vulkan = OpenGL at 1x and 3x; 7x at 32:9 13.0 ms before, 13.1-13.3
+  after. The 3x reference pictures (shots/heapw3) are from before this: new ones in shots/heapw3_2026-12-23.
+- Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 21:9 and 32:9 loses columns; "At 3D
+  resolution" does not (branch hud-squeeze-snap has a fix).

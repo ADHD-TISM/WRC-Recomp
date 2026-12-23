@@ -342,7 +342,15 @@ int ee_hook(u32 a) {
     return 0;
 }
 
-static void on_exit_report(void) { trace_dump(); fflush(stdout); fflush(stderr); }
+int g_exit_code;
+/* Registered first, so it runs last of the exit handlers: settings, screenshots, pads and sound are done. On OpenGL
+   the process ends here: AMD's driver (atio6axx.dll) can spin for ever while Windows unloads it, and the game then
+   stays open in the background and holds its save folder. */
+static void on_exit_report(void) {
+    trace_dump(); fflush(stdout); fflush(stderr);
+    int gsgl_gl_active(void);
+    if (gsgl_gl_active()) { fflush(NULL); TerminateProcess(GetCurrentProcess(), (UINT)g_exit_code); }
+}
 
 void check_frame_limit(void) {
     {   /* LOG_VIF_AT=<frame>: VIF + DMA tag logging from that frame on (debug, getenv cached) */
