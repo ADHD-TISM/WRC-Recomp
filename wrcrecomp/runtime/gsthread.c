@@ -124,6 +124,8 @@ u64 g_vu1_tsc, g_vu1_tsc_runs, g_vu1_tsc_pairs; int g_vu1_tsc_on;   /* TSC ticks
 static u64 thread_cpu(HANDLE h) { FILETIME a, b, k, u; if (!h || !GetThreadTimes(h, &a, &b, &k, &u)) return 0;
     return (((u64)k.dwHighDateTime << 32) | k.dwLowDateTime) + (((u64)u.dwHighDateTime << 32) | u.dwLowDateTime); }
 static void cpu_mark(u64 *o) { o[0] = thread_cpu(th_ee); o[1] = thread_cpu(th_vu); o[2] = thread_cpu(th_gs); }
+extern HANDLE g_vk_rec_thread;
+void gst_cpu(u64 o[4]) { cpu_mark(o); o[3] = thread_cpu(g_vk_rec_thread); }   /* kernel.c's report on late frames */
 static int spin_max = -1;   /* GST_SPIN: spins before a stage sleeps on an empty ring */
 static int ring_next(ring_t *r, cmd_t *c, const u8 **data, u32 *size, int gs_stage) {
     u64 tail = r->tail, head = ld(&r->head);

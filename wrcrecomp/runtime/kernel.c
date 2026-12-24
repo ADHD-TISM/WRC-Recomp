@@ -160,8 +160,23 @@ static void dispatch_interrupts(void) {
 int g_log_frames;
 static u64 fr_n, fr_17, fr_25, fr_50; static double fr_worst[8]; static u64 fr_worst_at[8];
 static u64 fr_late_n; static double fr_late_ms;   /* after STATS_FROM: EE work time */
+/* late frames (over 25 ms, start-up left out): processor time of the game, geometry, drawing and Vulkan recording
+ * threads (100 ns units) and the wait for the card or its window images, so a player's log tells a slow processor
+ * from a slow card. Drawing includes spinning while the recording thread is behind. ms 0: only a new start value */
+static u64 late_n, late_cpu[4], late_card; static double late_ms;
+static void late_stat(double ms) {
+    extern u64 g_vk_wait_ticks; void gst_cpu(u64 o[4]);
+    static u64 c0[4], w0; u64 c[4], w = __atomic_load_n(&g_vk_wait_ticks, __ATOMIC_RELAXED); gst_cpu(c);
+    if (ms > 25 && g_frame > 300) { late_n++; late_ms += ms; late_card += w - w0; for (int k = 0; k < 4; k++) late_cpu[k] += c[k] - c0[k]; }
+    memcpy(c0, c, sizeof c0); w0 = w;
+}
 static void frame_report(void) {
     if (!fr_n) return;
+    if (late_n) { double d = 1e4 * late_n; extern int g_vkdev;
+        LOG("frames: a late frame (%llu over 25 ms after frame 300) took %.1f ms on average", (unsigned long long)late_n, late_ms / late_n);
+        if (g_gs_mt) LOG("; processor time: game %.1f, geometry %.1f, drawing %.1f, recording %.1f", late_cpu[0] / d, late_cpu[1] / d, late_cpu[2] / d, late_cpu[3] / d);
+        if (g_vkdev) LOG("; waiting for the card or the screen %.1f", late_card * 1000.0 / perf_freq.QuadPart / late_n);
+        LOG("\n"); }
     LOG("frames: %llu timed, %llu over 17 ms, %llu over 25 ms, %llu over 50 ms; worst:", (unsigned long long)fr_n,
         (unsigned long long)fr_17, (unsigned long long)fr_25, (unsigned long long)fr_50);
     for (int k = 0; k < 8 && fr_worst[k] > 0; k++) LOG(" %.1f@%llu", fr_worst[k], (unsigned long long)fr_worst_at[k]);
@@ -171,7 +186,7 @@ static void frame_report(void) {
 static void frame_stat(double ms) {
     static int reg; if (!reg) { reg = 1; atexit(frame_report); }
     if (g_frame < 60) return;                       /* boot */
-    fr_n++;
+    fr_n++; late_stat(ms);
     { static u64 from = ~0ull; if (from == ~0ull) { const char *e = getenv("STATS_FROM"); from = e ? strtoull(e, 0, 10) : 6600; }
       if (g_frame >= from) { fr_late_n++; fr_late_ms += ms; } }
     if (ms > 17) fr_17++; if (ms > 25) fr_25++; if (ms > 50) fr_50++;
@@ -197,7 +212,7 @@ static void frame_stat(double ms) {
 int g_pace_restart;   /* menu.c: the game was paused; the next frame is not timed */
 static void pace(void) {
     static LARGE_INTEGER done; static int have;
-    if (g_pace_restart) { g_pace_restart = 0; have = 0; }
+    if (g_pace_restart) { g_pace_restart = 0; have = 0; late_stat(0); }
     extern int gsgl_vsync_paced(void); extern double gsgl_swap_wait_ms(void);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     int vs = gsgl_vsync_paced();

@@ -15,6 +15,15 @@ static const char *elf_name = "SLUS_204.19";
 
 static int show_window = 1;
 
+/* real cores this process may run on, not hardware threads; 0 if Windows cannot say */
+int cpu_cores(void) {
+    static SYSTEM_LOGICAL_PROCESSOR_INFORMATION p[1024]; DWORD len = sizeof p; int n = 0; DWORD_PTR mine = 0, all = 0;
+    if (!GetLogicalProcessorInformation(p, &len)) return 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &mine, &all);   /* 0: threads in several groups, all count */
+    for (DWORD i = 0; i < len / sizeof *p; i++) n += p[i].Relationship == RelationProcessorCore && (!mine || p[i].ProcessorMask & mine);
+    return n;
+}
+
 /* The game reached EE code the recompiler did not generate. In a windowed run
  * say so on screen instead of just vanishing. */
 static void missing_code(u32 addr, const char *what) {
@@ -484,6 +493,10 @@ int main(int argc, char **argv) {
         return 8;
     }
     { const char *app_version(void); LOG("version: %s\n", app_version()); }
+    { char cpu[128]; DWORD n = sizeof cpu;
+      if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString", RRF_RT_REG_SZ, NULL, cpu, &n)) strcpy(cpu, "unknown");
+      for (size_t l = strlen(cpu); l && cpu[l - 1] == ' '; ) cpu[--l] = 0;   /* AMD pads the name */
+      LOG("cpu: %s, %d cores, %lu threads\n", cpu, cpu_cores(), GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)); }
     config_load("wrc.ini");
     /* a scripted run (PAD_SCRIPT) ignores connected controllers: a resting or
        bumped pad would add input the script did not ask for */

@@ -513,11 +513,17 @@ static void slot_retire(vslot *s) {   /* the slot's commands are done: free what
     if (s->serial > serial_done) serial_done = s->serial;
     s->pending = 0;
 }
+u64 g_vk_wait_ticks;   /* waiting for the card to finish a slot or to give a window image (kernel.c's report on late frames) */
+static void wait_fence(vslot *s) {
+    LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
+    must(vkWaitForFences(vkc.dev, 1, &s->fence, VK_TRUE, UINT64_MAX), "fence wait");
+    QueryPerformanceCounter(&b); __atomic_fetch_add(&g_vk_wait_ticks, (u64)(b.QuadPart - a.QuadPart), __ATOMIC_RELAXED);
+}
 static int getenv_cached_pool(void) { static int v = -1; if (v < 0) { const char *e = getenv("VK_POOL_RESET"); v = !(e && *e == '0'); } return v; }
 static VkCommandBuffer cmd(void) {
     vslot *s = &slot[cs];
     if (!s->recording) {
-        if (s->pending) { LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); must(vkWaitForFences(vkc.dev, 1, &s->fence, VK_TRUE, UINT64_MAX), "fence wait"); slot_retire(s);
+        if (s->pending) { LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0); wait_fence(s); slot_retire(s);
             QueryPerformanceCounter(&q1); if (g_frame > 6150) { n_slotwait_late++; t_slotwait_late += (u64)(q1.QuadPart - q0.QuadPart); } }
         VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
         if (getenv_cached_pool()) vkResetCommandPool(vkc.dev, s->pool, 0); else vkResetCommandBuffer(s->cb, 0);
@@ -552,7 +558,7 @@ static u64 submit(VkSemaphore wait, VkSemaphore signal) {
 static void wait_serial(u64 sr) {
     if (sr <= serial_done) return;
     if (slot[cs].recording && slot[cs].serial <= sr) submit(0, 0);
-    for (int i = 0; i < NSLOT; i++) if (slot[i].pending && slot[i].serial <= sr) { must(vkWaitForFences(vkc.dev, 1, &slot[i].fence, VK_TRUE, UINT64_MAX), "fence wait"); slot_retire(&slot[i]); }
+    for (int i = 0; i < NSLOT; i++) if (slot[i].pending && slot[i].serial <= sr) { wait_fence(&slot[i]); slot_retire(&slot[i]); }
 }
 static u64 t_submit, t_wait, t_wait_late, n_wait_late;   /* QPC ticks in submit() and in the read-back waits */
 static void finish(void) { LARGE_INTEGER a, b, c; QueryPerformanceCounter(&a); u64 sr = submit(0, 0); QueryPerformanceCounter(&b); wait_serial(sr); QueryPerformanceCounter(&c); n_waits++; t_submit += (u64)(b.QuadPart - a.QuadPart); t_wait += (u64)(c.QuadPart - b.QuadPart); if (g_frame > 6150) { t_wait_late += (u64)(c.QuadPart - b.QuadPart); n_wait_late++; } }
@@ -840,7 +846,8 @@ static VkFramebuffer framebuffer(dtex c, dtex z) {
    frame, most alone in their indirect call), so they are recorded on their own thread. One producer (the
    graphics thread), one consumer, a ring of {size, vertex count, dev_batch, vertices}. Every other vkd_
    entry waits for the ring to empty first (vkq_drain), so only one thread ever touches Vulkan at a time.
-   VK_THREAD=0: off; on by default with 12 or more logical processors (6 cores). */
+   VK_THREAD=0: off; on by default with 12 or more logical processors (6 cores).
+   Held to 4 cores of a 7800X3D, 5 pairs of runs: 10.1-10.8 ms a race frame without it, 9.1-15.2 with it, so not below 12. */
 #define VKQ_BYTES (32u << 20)
 typedef struct { u32 size, n; dev_batch b; } vkq_item;   /* n = 0: skip to the ring's start */
 static u8 *vkq_ring; static u64 vkq_head, vkq_tail;      /* bytes ever written / consumed */
@@ -881,11 +888,12 @@ static void vkq_drain(void) {
         if (i < 20000) YieldProcessor(); else SwitchToThread();
     QueryPerformanceCounter(&q1); t_drain += (u64)(q1.QuadPart - q0.QuadPart);
 }
+HANDLE g_vk_rec_thread;   /* gsthread.c gst_cpu */
 static void vkq_start(void) {
     const char *e = getenv("VK_THREAD");
     if (e ? !atoi(e) : GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) < 12) return;
     vkq_ring = malloc(VKQ_BYTES); vkq_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
-    if (!vkq_ring || !vkq_ev || !CreateThread(NULL, 0, vkq_main, NULL, 0, &vkq_tid)) return;
+    if (!vkq_ring || !vkq_ev || !(g_vk_rec_thread = CreateThread(NULL, 0, vkq_main, NULL, 0, &vkq_tid))) return;
     vkq_on = 1;
     LOG("vk: draws are recorded on their own thread\n");
 }
@@ -1441,7 +1449,9 @@ void vkd_present(dtex src, float u0, float v0, float u1, float v1, int cw, int c
         uint32_t idx;
         VkCommandBuffer c = cmd(); end_pass();
         VkSemaphore acq = acq_slot[cs];
+        LARGE_INTEGER w0, w1; QueryPerformanceCounter(&w0);
         VkResult r = vkAcquireNextImageKHR(vkc.dev, swap, UINT64_MAX, acq, VK_NULL_HANDLE, &idx);
+        QueryPerformanceCounter(&w1); __atomic_fetch_add(&g_vk_wait_ticks, (u64)(w1.QuadPart - w0.QuadPart), __ATOMIC_RELAXED);
         if (r == VK_ERROR_OUT_OF_DATE_KHR) { sc_broken = 1; submit(0, 0); return; }
         if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { sc_broken = 1; submit(0, 0); return; }
         vk_image_barrier(c, simg[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,

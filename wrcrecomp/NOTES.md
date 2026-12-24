@@ -1049,7 +1049,7 @@ name moved into launcher/game.json:
   take the same path, so far scenery is sharper above 1x.
   Checked: 1x identical to before (17 pictures), Vulkan = OpenGL at 1x, 3x and 7x; 7x at 32:9 13.0 ms before, 13.1-13.3
   after. The 3x reference pictures (shots/heapw3) are from before this: new ones in shots/heapw3_2026-12-23.
-- Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 21:9 and 32:9 loses columns; "At 3D
+- Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 16:9, 21:9 and 32:9 loses columns; "At 3D
   resolution" does not (fixed in v0.1.12).
 
 ## v0.1.11: HUD position, map and sky in wide pictures (2026-12-23)
@@ -1070,15 +1070,27 @@ name moved into launcher/game.json:
   and both players' gear in 703; Vulkan against OpenGL at 32:9 (equal but for the sun's flare, which differs by as much
   in v0.1.10). Not looked at: other stages, championship screens, most in-race messages.
 
-## v0.1.12 (in progress)
+## v0.1.12: clean timer and rev counter in wide pictures (2026-12-24)
 - Rough timer and rev counter in wide pictures with "Menus and HUD: Original" (layers_2d = native): squeeze_hud narrowed
   the HUD, then the 1x snap (rects_to_pixels, one texel per S x S block) ran on it, and columns of the letters and bars
   dropped. A batch that squeeze_hud moved now skips the snap and draws as at "At 3D resolution". That is the race HUD,
   and the menus over or after a 3D scene (pause, results), at 16:9, 21:9 and 32:9. 4:3 and menus with a video keep the snap.
 - A bilinear filter on top was tried and left out: no difference seen at 2x and 32:9.
-- Checked: window pictures, before and after, at 32:9 (2x, 4x), 21:9 and 16:9 (2x); 4:3 equals the reference on Vulkan and
-  OpenGL (17 of 17); OpenGL equals Vulkan at 32:9 (3 of 3). At 32:9 native against scaled: pause 8 of 8 equal; a stage
-  with results 40 of 48 equal, 8 differ only in the scene; split screen race differs only in the bottom row, which the
-  menu before it left; results, replay and its menu 15 of 15 equal. Window pictures at 32:9 and 4x of the pause menu,
-  results, replay and its menu: letters whole, no seams. The thin upright line under the left end of the replay's button
-  bar is the game's own (1 pixel wide, also at 4:3); the snap used to drop it in wide pictures. Not looked at: other stages, championship screens, most in-race messages.
+- Checked: window pictures, before and after, at 32:9 (2x, 4x), 21:9 and 16:9 (2x); 4:3 equals the reference on Vulkan
+  and OpenGL (17 of 17); OpenGL equals Vulkan at 32:9 (3 of 3). At 32:9 native against scaled: pause 8 of 8 equal; a
+  stage with results 40 of 48 equal, 8 differ only in the scene; split screen race differs only in the bottom row,
+  which the menu before it left; results, replay and its menu 15 of 15 equal. Window pictures at 32:9 and 4x of the
+  pause menu, results, replay and its menu: letters whole, no seams. The thin upright line under the left end of the
+  replay's button bar is the game's own (1 pixel wide, also at 4:3); the snap used to drop it in wide pictures. Not
+  looked at: other stages, championship screens, most in-race messages.
+- A player's log (v0.1.10, GTX 960, Vulkan 2x): 890 frames over 50 ms in the run. The 16 race frames it details took
+  about 80 ms, 72 ms of that waiting for the graphics threads, with no disc reads or shader builds. Not reproduced
+  here, cause not proven; most likely the processor: the game's own work took 6.5 ms a frame there, 1.9 here
+  (7800X3D), and a race frame here takes 23.5 ms of processor time over 3 threads (EE 3.7, VU 9.2, GS 10.6). The GS
+  stage's profile is flat (nothing over 10%). Draw records, vertices and indirect commands in the card's memory:
+  slower on the GTX 1080 (1 PCIe lane), left out.
+- wrc.log now names the processor and, at exit, says what a late frame's time went on: processor time per thread,
+  waiting for the card or the screen. The recording thread (VK_THREAD) stays on from 12 hardware threads. On from 4
+  cores was tried and left out: held to 4 cores (RX 7900 XTX, 5 pairs of runs on a quiet PC), a race frame took
+  10.1-10.8 ms without it and 9.1-15.2 with it.
+- Menus read 14 page rows back from the card every frame (about 12 of 16 ms on the GTX 1080): not looked into yet.
