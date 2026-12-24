@@ -1052,7 +1052,7 @@ name moved into launcher/game.json:
 - Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 21:9 and 32:9 loses columns; "At 3D
   resolution" does not (branch hud-squeeze-snap has a fix).
 
-## v0.1.11 (in progress)
+## v0.1.11: HUD position, map and sky in wide pictures (2026-12-23)
 - HUD position (hud_position = centre | edges, menu and launcher; gs_gl.c hud_anchor): in wide pictures a squeezed piece
   is held at the middle, or at the side it stands on: left of x 150 (progress bar, map, place), right of 340 (times, rev
   counter, gear), else the middle (corner arrows, messages). A line of text moves as one, and a piece on a panel drawn
