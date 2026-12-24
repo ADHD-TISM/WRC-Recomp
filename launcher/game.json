@@ -127,7 +127,7 @@
    },
    {
     "id": "layers_2d", "label": "Menus and HUD", "group": "Picture",
-    "help": "Original keeps menus, the race display and movies at the PS2 resolution, without seams.",
+    "help": "Original keeps menus, the race display and movies at the PS2 resolution, without seams. In wide pictures the race display and the menus over it use the 3D resolution.",
     "choices": [
      { "label": "Original", "set": { "layers_2d": "native" } },
      { "label": "At 3D resolution", "set": { "layers_2d": "scaled" } }

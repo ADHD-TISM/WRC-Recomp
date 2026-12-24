@@ -1050,7 +1050,7 @@ name moved into launcher/game.json:
   Checked: 1x identical to before (17 pictures), Vulkan = OpenGL at 1x, 3x and 7x; 7x at 32:9 13.0 ms before, 13.1-13.3
   after. The 3x reference pictures (shots/heapw3) are from before this: new ones in shots/heapw3_2026-12-23.
 - Known, not fixed: with "Menus and HUD: Original" the squeezed race HUD at 21:9 and 32:9 loses columns; "At 3D
-  resolution" does not (branch hud-squeeze-snap has a fix).
+  resolution" does not (fixed in v0.1.12).
 
 ## v0.1.11: HUD position, map and sky in wide pictures (2026-12-23)
 - HUD position (hud_position = centre | edges, menu and launcher; gs_gl.c hud_anchor): in wide pictures a squeezed piece
@@ -1079,4 +1079,6 @@ name moved into launcher/game.json:
 - Checked: window pictures, before and after, at 32:9 (2x, 4x), 21:9 and 16:9 (2x); 4:3 equals the reference on Vulkan and
   OpenGL (17 of 17); OpenGL equals Vulkan at 32:9 (3 of 3). At 32:9 native against scaled: pause 8 of 8 equal; a stage
   with results 40 of 48 equal, 8 differ only in the scene; split screen race differs only in the bottom row, which the
-  menu before it left. Not looked at: other stages, championship screens, most in-race messages.
+  menu before it left; results, replay and its menu 15 of 15 equal. Window pictures at 32:9 and 4x of the pause menu,
+  results, replay and its menu: letters whole, no seams. The thin upright line under the left end of the replay's button
+  bar is the game's own (1 pixel wide, also at 4:3); the snap used to drop it in wide pictures. Not looked at: other stages, championship screens, most in-race messages.

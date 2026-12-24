@@ -41,7 +41,7 @@ typedef struct {
     int widescreen;         /* WS_*: wider 3D view (camera hooks in main.c) and a picture of that shape */
     int stretch;            /* 1 = fill the window instead of 4:3 */
     int filter;             /* FILTER_*: how the picture is scaled to the window */
-    int scaled_2d;          /* layers_2d = scaled: menus, HUD and movies at the 3D resolution too (default: 1x) */
+    int scaled_2d;          /* layers_2d = scaled: menus, HUD and movies at the 3D resolution too (default: 1x, but for the squeezed HUD of wide pictures) */
     int texture_dump;       /* write every texture the game draws to textures\dump (texpack.c) */
     int texture_pack;       /* draw the pictures of textures\pack in their place */
     int texture_memory;     /* MB of loaded pack pictures */
