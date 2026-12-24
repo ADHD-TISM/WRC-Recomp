@@ -1534,19 +1534,20 @@ static float hud_anchor(float x0, float x1, float y0, float y1) {
     }
     return at;
 }
-static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float k) {
-    if ((st->prim != 1 && st->prim != 2) || width != shown_w) return;
+/* 1 if it moved a piece: the caller then skips the 1x snap */
+static int squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float k) {
+    if ((st->prim != 1 && st->prim != 2) || width != shown_w) return 0;
     /* the sun's flare sits on a point of the 3D view: additive pieces stay while the game is drawing one
        (it asks how much of the sun shows first). The menus' additive letters and glows move with the rest. */
     extern volatile u64 g_flare_frame;
-    if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return;
+    if (st->abe && st->alpha_a == 0 && st->alpha_b == 2 && st->alpha_d == 1 && g_flare_frame && g_frame - g_flare_frame < 8) return 0;
     /* the scene's flat shapes (sky band, shadows): no texture, no depth written, far away; the map's ground has z 0 */
-    if (!st->tme && st->ztst == 1 && st->zmsk && v[0].z > 0.0f && v[0].z < 0.5f) return;
+    if (!st->tme && st->ztst == 1 && st->zmsk && v[0].z > 0.0f && v[0].z < 0.5f) return 0;
     /* perspective: a 3D batch. Without a texture and without a depth test q is left over (the map's line, the
        pause menu's title bar) */
-    if (st->tme || st->ztst != 1) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return;
-    if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
-    if (st->ztst != 1 && st->zmsk && v[0].z < 0.5f) return;   /* dust and smoke: tested against the scene, not written; the HUD writes its depth */
+    if (st->tme || st->ztst != 1) for (u32 i = 0; i < n; i++) if (v[i].q != 1.0f) return 0;
+    if (st->ztst != 1) for (u32 i = 1; i < n; i++) if (v[i].z != v[0].z) return 0;   /* depth tested at many depths: particles in the scene; one depth: the menus' layers */
+    if (st->ztst != 1 && st->zmsk && v[0].z < 0.5f) return 0;   /* dust and smoke: tested against the scene, not written; the HUD writes its depth */
     u32 per = st->prim == 2 ? 3 : 2;
     float cx = 0.5f * shown_w;
     float view_h = fminf((float)shown_h, (float)(st->scy1 - st->scy0 + 1));   /* split screen: half as tall */
@@ -1578,6 +1579,7 @@ static void squeeze_hud(gs_draw_state *st, gs_vertex *v, u32 n, u32 width, float
         st->scx0 = (u16)floorf(cx + ((float)st->scx0 - cx) * k);
         st->scx1 = (u16)(ceilf(cx + ((float)st->scx1 + 1.0f - cx) * k) - 1.0f);
     }
+    return moved;
 }
 
 static void box3(const gs_vertex *q, float *b) {   /* x0, y0, x1, y1 */
@@ -1656,11 +1658,12 @@ static void gsgl_flush_(void) {
     }
     if (!(drew_3d && hud_live) && st.tme && (st.prim == 2 || st.prim == 0 || st.prim == 1))
         for (u32 i = 0; i < n; i++) if (vb[i].q != 1.0f) { drew_3d = hud_live = 1; break; }
+    int squeezed = 0;
     {   /* HUD and menus keep their shape at wide screens (squeeze_hud). First: the culling, the rows and the 1x
            snap below must see where the pieces end up (Codex) */
         float k = hud_factor(); u32 ty;
         if (k < 1.0f && !(st.tme && is_color_psm(st.tpsm) && find_target(st.tbp, st.tbw, st.tpsm, &ty)))   /* not a drawn picture */
-            squeeze_hud(&st, vb, n, st.fbw * 64, k);
+            squeezed = squeeze_hud(&st, vb, n, st.fbw * 64, k);
     }
     /* bounding box: a batch wholly outside the scissor draws nothing, so it is
      * dropped before its texture is looked up (no decode, no write-back) */
@@ -1683,9 +1686,11 @@ static void gsgl_flush_(void) {
        triangle pairs) with Q = 1; 3D has a perspective Q. A depth-tested sprite is a particle in the
        world, and a texture that is a drawn picture is a full-screen effect: both keep the 3D resolution.
        Edges go to the pixels the console covers and each S x S block takes one texel, so a picture
-       looks as at 1x: no seams between tiles or glyphs. */
+       looks as at 1x: no seams between tiles or glyphs. Not a squeezed piece: it no longer sits on the PS2
+       grid, and one texel per block would drop columns of the glyphs and bars it narrowed. Full-width pieces
+       kept in the same batch go with it: u_snap is one per batch. */
     int snap = 0;
-    if (S > 1 && !g_cfg.scaled_2d && st.tme && st.prim == 2 && !(st.sprite && st.ztst != 1)) {
+    if (S > 1 && !g_cfg.scaled_2d && !squeezed && st.tme && st.prim == 2 && !(st.sprite && st.ztst != 1)) {
         u32 ty;
         if (flat_rects(vb, n) && !(is_color_psm(st.tpsm) && find_target(st.tbp, st.tbw, st.tpsm, &ty))) {
             snap = S;

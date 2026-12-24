@@ -1069,3 +1069,14 @@ name moved into launcher/game.json:
   reference on Vulkan and OpenGL (17 of 17). On earlier builds of this work: the record time in 1003 pictures in a row
   and both players' gear in 703; Vulkan against OpenGL at 32:9 (equal but for the sun's flare, which differs by as much
   in v0.1.10). Not looked at: other stages, championship screens, most in-race messages.
+
+## v0.1.12 (in progress)
+- Rough timer and rev counter in wide pictures with "Menus and HUD: Original" (layers_2d = native): squeeze_hud narrowed
+  the HUD, then the 1x snap (rects_to_pixels, one texel per S x S block) ran on it, and columns of the letters and bars
+  dropped. A batch that squeeze_hud moved now skips the snap and draws as at "At 3D resolution". That is the race HUD,
+  and the menus over or after a 3D scene (pause, results), at 16:9, 21:9 and 32:9. 4:3 and menus with a video keep the snap.
+- A bilinear filter on top was tried and left out: no difference seen at 2x and 32:9.
+- Checked: window pictures, before and after, at 32:9 (2x, 4x), 21:9 and 16:9 (2x); 4:3 equals the reference on Vulkan and
+  OpenGL (17 of 17); OpenGL equals Vulkan at 32:9 (3 of 3). At 32:9 native against scaled: pause 8 of 8 equal; a stage
+  with results 40 of 48 equal, 8 differ only in the scene; split screen race differs only in the bottom row, which the
+  menu before it left. Not looked at: other stages, championship screens, most in-race messages.
