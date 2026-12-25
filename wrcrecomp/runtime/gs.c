@@ -203,8 +203,17 @@ static struct {
 } xfer;
 
 static void xfer_done(void) {
-    gsgl_vram_written(xfer.psm, xfer.bp, xfer.bw, xfer.sx, xfer.sy, xfer.w, xfer.h);
+    /* cut off early (a new transfer started): only what arrived, the rest of the rectangle may be newer on the GPU */
+    if (xfer.y) gsgl_vram_written(xfer.psm, xfer.bp, xfer.bw, xfer.sx, xfer.sy, xfer.w, xfer.y);
+    if (xfer.x) gsgl_vram_written(xfer.psm, xfer.bp, xfer.bw, xfer.sx, xfer.sy + xfer.y, xfer.x, 1);
     xfer.active = 0;
+}
+
+/* the open host->local transfer into this layout: its rectangle, whole rows and pixels of the next row that arrived; 0 = none */
+int gs_xfer_arrived(u32 psm, u32 bp, u32 bw, u32 *x, u32 *y, u32 *w, u32 *rows, u32 *cols) {
+    if (!xfer.active || xfer.psm != psm || xfer.bp != bp || xfer.bw != bw) return 0;
+    *x = xfer.sx; *y = xfer.sy; *w = xfer.w; *rows = xfer.y; *cols = xfer.x;
+    return 1;
 }
 
 static void xfer_put(u32 v) {
@@ -380,7 +389,7 @@ static void trxdir_write(u32 dir) {
             { extern const char *g_dl_why; g_dl_why = "host->local"; }
             { static int lg = -1; if (lg < 0) lg = getenv("DL_LOG") ? atoi(getenv("DL_LOG")) : 0;
               if (lg && g_frame == (u64)lg) LOG("dl: host->local %ux%u at %u,%u bp %x bw %u psm %x blocks %x-%x\n", xfer.w, xfer.h, xfer.sx, xfer.sy, xfer.bp, xfer.bw, xfer.psm, b0, b1); }
-            gsgl_sync_vram(b0, b1);
+            gsgl_sync_vram_write(xfer.psm, xfer.bp, xfer.bw, xfer.sx, xfer.sy, xfer.w, xfer.h);
         }
         if (g_log_gs > 1) LOG("gs: host->local %ux%u at %u,%u bp %x bw %u psm %x\n", xfer.w, xfer.h, xfer.sx, xfer.sy, xfer.bp, xfer.bw, xfer.psm);
     } else if (dir == 2) {

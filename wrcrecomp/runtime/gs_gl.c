@@ -666,6 +666,8 @@ static u64 n_downloads, n_dl_rows, n_targets_made;
  * were drawn since the last write-back are read from the GPU. */
 static void target_download_rows(target *t, u32 pr0, u32 pr1) {
     if (!t->dirty || !t->hmax) { t->dirty = 0; return; }
+    { u32 x, y, w, rows, cols;   /* a transfer under way (gsgl_sync_vram_write read nothing back): what arrived is newer than the GPU's */
+      if (gs_xfer_arrived(t->psm, t->fbp, t->fbw, &x, &y, &w, &rows, &cols) && x + w <= t->w) { target_upload(t, x, y, w, rows); target_upload(t, x, y + rows, cols, 1); } }
     u32 ph = page_h(t->psm), nrows = (t->hmax + ph - 1) / ph;
     if (pr1 > nrows) pr1 = nrows;
     int s16 = t->psm == PSMCT16 || t->psm == PSMCT16S;
@@ -1884,6 +1886,21 @@ void gsgl_sync_vram(u32 b0, u32 b1) {
             u32 r0, r1; rows_for_blocks(&tg[i], b0, b1, &r0, &r1);
             target_download_rows(&tg[i], r0, r1);
         }
+}
+
+/* The same for a rectangle a host->local transfer is about to overwrite. A target of the same layout keeps its rows:
+ * the transfer replaces whole pixels, gsgl_vram_written uploads just those, and the rows stay marked as newer on the
+ * GPU. The menus' video comes as 16x16 blocks over the drawn picture: 14 waiting read-backs a frame without this. */
+void gsgl_sync_vram_write(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
+    gsgl_flush();
+    u32 b0, b1; gs_rect_blocks(psm, bp, bw, x, y, w, h, &b0, &b1);
+    for (int i = 0; i < NT; i++) {
+        target *t = &tg[i];
+        if (!t->used || !t->dirty || !overlaps(t, b0, b1)) continue;
+        if (t->psm == psm && t->fbp == bp && t->fbw == bw && x + w <= t->w && x + w <= 2048 && y + h <= t->hmax) continue;
+        u32 r0, r1; rows_for_blocks(t, b0, b1, &r0, &r1);
+        target_download_rows(t, r0, r1);
+    }
 }
 
 /* The same for a rectangle a GS transfer reads (local->local, local->host): the

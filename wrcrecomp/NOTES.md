@@ -1093,4 +1093,19 @@ name moved into launcher/game.json:
   waiting for the card or the screen. The recording thread (VK_THREAD) stays on from 12 hardware threads. On from 4
   cores was tried and left out: held to 4 cores (RX 7900 XTX, 5 pairs of runs on a quiet PC), a race frame took
   10.1-10.8 ms without it and 9.1-15.2 with it.
-- Menus read 14 page rows back from the card every frame (about 12 of 16 ms on the GTX 1080): not looked into yet.
+- Menus read 14 page rows back from the card every frame (about 12 of 16 ms on the GTX 1080): gone after v0.1.12, see below.
+
+## After v0.1.12 (in progress)
+- Menus waited for the card 14 times a frame. Their background video comes as 16x16 host->local transfers over the
+  drawn picture (FBP 0x700, FBW 8), and gsgl_sync_vram read the page row under each back first, only for the transfer
+  to replace those pixels. A target with the transfer's own layout is now left alone (gsgl_sync_vram_write): the
+  upload puts just the rectangle in, and its rows stay marked as newer on the GPU. A transfer cut off early uploads
+  only the pixels that arrived.
+- Menus at full speed, 2x, frames 1400-2400: 8.9-9.3 ms before, 2.8-3.5 after on the RX 7900 XTX; 6.4-7.5 before,
+  2.5-2.7 after on the GTX 1080. Read-back rows a frame: 14 before, 0 after.
+- A read-back in the middle of a transfer (review) first uploads what arrived (gs_xfer_arrived), else it would write
+  the old picture over it. Not seen in the game. Debug builds that read back, or cut off, every 16x16 block at row 8,
+  pixel 5: 61 of 61 menu pictures equal; without the upload 44 differ.
+- Checked: 17 of 17 reference pictures on Vulkan and OpenGL; menus against v0.1.12's drawing, equal: Vulkan 2x (61
+  pictures). Before the review's fix also Vulkan 2x every 20 frames (122), Vulkan 4x at 32:9, GTX 1080 2x and OpenGL
+  2x (61 each).
