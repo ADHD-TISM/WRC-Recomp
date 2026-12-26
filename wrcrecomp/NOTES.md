@@ -1129,10 +1129,12 @@ name moved into launcher/game.json:
   the one before. Two together are 512 x 448. videos = sharp (default) | original (menu "Videos", launcher).
 - video.c: video_picture keeps the last 16 different pictures as brightness and colour planes (ring_put, the game's
   thread); video_hires (graphics thread) joins two and enlarges them to 1024 x 896. It shows the picture before the
-  newest (16.7 ms later than the sound), as the partner may be the next one: the neighbour whose lines fit better.
-  Which kind of picture has the upper lines is not in the data: judged by the fit, two votes or more to change.
+  newest (one film picture later than the sound, 4 frames at most), as the partner may be the next one: the neighbour whose lines fit better.
+  Which kind of picture has the upper lines is not in the data: judged by the fit, 3 to 7 votes to change.
   Moved edges are held to the lines around them; 16 x 8 pieces that still look like a comb come from one picture.
   Some films repeat a picture (10, 24, 25, 30 a second), with other bytes for the same pixels: compare the pixels.
+  Not seen, from review: equal pictures in a 60-a-second film (black) can swap the kinds, plain lines for about 0.1 s.
+- A gen/ from before v0.1.13 leaves the films undecoded (no hook in fn 0x184180): run regen.sh. The launcher does.
 - gs_gl.c film_tex: the game uploads 448 pieces of 16 x 16 at 32-line steps and draws each over itself 32 high
   (2688 vertices). That draw takes the sharp picture instead. A picture not found in the ring is drawn as before; the
   "gs: ... video pictures drawn sharp" line of the log counts both.

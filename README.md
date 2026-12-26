@@ -157,7 +157,7 @@ extracted `disc\` folder next to `wrcrecomp\`.
 1. Extract your disc:
    `python -I wrcrecomp/tools/isoextract.py "SLUS-20419 (1.00).iso" disc`
 2. Translate the game program:
-   `sh wrcrecomp/regen.sh`
+   `sh wrcrecomp/regen.sh` (again after every update of the source)
 3. Translate the sound driver:
    `cd wrcrecomp && python -I tools/recomp_iop.py ../disc/WRC/IRX/EVO_OPT4.IRX evo_opt4 80000 gen_iop`
 4. Build:
