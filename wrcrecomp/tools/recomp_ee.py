@@ -493,6 +493,7 @@ def cond(i):
 HOOKS = {0x001609b0,   # main.c ee_hook: camera aspect setter (21:9, 32:9)
          0x001608a0,   # main.c ee_hook: camera aspect and field of view setter (21:9, 32:9)
          0x0015abf0,   # main.c ee_hook: game fatal error (logs the message)
+         0x00184180,   # main.c ee_hook: decode one video picture (runtime/video.c)
          0x001618e0}   # main.c ee_hook: the lens-flare pixel query (answered from a row cache)
 
 def callexpr(t, entries):

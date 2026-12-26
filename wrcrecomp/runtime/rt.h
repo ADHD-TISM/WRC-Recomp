@@ -57,16 +57,14 @@ u32  vif0_transfer(const u8 *qw, u32 nqw);
 void dma_resume(int ch);
 void gs_vsync(void);
 
-/* ipu.c */
-void ipu_init(void);
-void ipu_write_cmd(u32 v);
-void ipu_write_ctrl(u32 v);
-u32  ipu_read32(u32 off);
-void ipu_fifo_write(const u8 *qw);
-void ipu_fifo_read(u8 *qw);
-void ipu_dma_start(int ch);
-void ipu_poll(void);
-void ipu_stats(void);
+/* video.c */
+void video_init(void);
+int  video_decode(const u8 *src, u32 len, u32 *out, u8 *planes);
+#define VIDEO_W 1024
+#define VIDEO_H 896
+const u32 *video_hires(const u32 (*sample)[512], int *fresh);
+void video_picture(u32 obj, u32 data, s32 size, u32 which);
+void video_stats(void);
 
 /* main.c */
 ee_fn ee_lookup(u32 addr);

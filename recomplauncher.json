@@ -353,7 +353,7 @@
       "id": "layers_2d",
       "label": "Menus and HUD",
       "group": "Picture",
-      "help": "Original keeps menus, the race display and movies at the PS2 resolution, without seams. In wide pictures the race display and the menus over it use the 3D resolution.",
+      "help": "Original keeps menus and the race display at the PS2 resolution, without seams (movies: see Videos). In wide pictures the race display and the menus over it use the 3D resolution.",
       "choices": [
         {
           "label": "Original",
@@ -416,6 +416,52 @@
       ],
       "defaults": {
         "hud_position": "centre"
+      }
+    },
+    {
+      "id": "videos",
+      "label": "Videos",
+      "group": "Picture",
+      "help": "The intro, the turning cars and the moving menu backgrounds. Sharp joins the half pictures they are made of; Original shows them as the PS2 did.",
+      "choices": [
+        {
+          "label": "Sharp",
+          "set": {
+            "videos": "sharp"
+          }
+        },
+        {
+          "label": "Original",
+          "set": {
+            "videos": "original"
+          }
+        }
+      ],
+      "defaults": {
+        "videos": "sharp"
+      }
+    },
+    {
+      "id": "show_fps",
+      "label": "FPS counter",
+      "group": "Picture",
+      "help": "Shows the pictures a second in the top left corner.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "show_fps": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "show_fps": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "show_fps": "0"
       }
     },
     {

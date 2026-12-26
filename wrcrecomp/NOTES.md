@@ -1093,9 +1093,9 @@ name moved into launcher/game.json:
   waiting for the card or the screen. The recording thread (VK_THREAD) stays on from 12 hardware threads. On from 4
   cores was tried and left out: held to 4 cores (RX 7900 XTX, 5 pairs of runs on a quiet PC), a race frame took
   10.1-10.8 ms without it and 9.1-15.2 with it.
-- Menus read 14 page rows back from the card every frame (about 12 of 16 ms on the GTX 1080): gone after v0.1.12, see below.
+- Menus read 14 page rows back from the card every frame (about 12 of 16 ms on the GTX 1080): gone in v0.1.13, see below.
 
-## After v0.1.12 (in progress)
+## v0.1.13: sharp videos, fps counter, faster menus (2026-12-26)
 - Menus waited for the card 14 times a frame. Their background video comes as 16x16 host->local transfers over the
   drawn picture (FBP 0x700, FBW 8), and gsgl_sync_vram read the page row under each back first, only for the transfer
   to replace those pixels. A target with the transfer's own layout is now left alone (gsgl_sync_vram_write): the
@@ -1109,3 +1109,35 @@ name moved into launcher/game.json:
 - Checked: 17 of 17 reference pictures on Vulkan and OpenGL; menus against v0.1.12's drawing, equal: Vulkan 2x (61
   pictures). Before the review's fix also Vulkan 2x every 20 frames (122), Vulkan 4x at 32:9, GTX 1080 2x and OpenGL
   2x (61 each).
+
+### Videos decoded by plain PC code
+- runtime/video.c takes the place of ipu.c, the model of the PS2's video chip (commands, FIFOs, DMA channels 3/4,
+  its own fiber). fn 0x184180 is the only function that used the chip after the set-up at the start; it is a HOOKS
+  entry now, and main.c's ee_hook calls video_picture. The set-up (sceIpuInit, 0x192340) still runs: hw.c answers
+  "not busy" and drops its writes. "hw: a transfer to the video chip was dropped" in a log = something else uses it.
+- fn 0x184180(a0 = buffers {+0 DMA tag, +4 picture memory, +8/+12 DMA channels}, a1 = data, a2 = bytes, a3 bit 0 =
+  which of the two pictures, 0x70000 apart). Data: 448 intra macroblocks, no headers; out: 1024 bytes of RGBA each.
+- Checked against ipu.c: 11,815 coded pictures (intro, menus, loading; frames 148-12003), all pixels equal; 1.13 ms
+  instead of 2.06 ms each. 11,820 damaged copies under address and undefined-behaviour checks: no error. Damaged data
+  now leaves the rest of the picture as it was; ipu.c left the game waiting for the missing blocks.
+- Boot, logos and intro (3600 frames): 86 pictures and 60 s of sound equal to v0.1.12's. So the stale half in the
+  intro's sound ring (once per 5.3 s) is NOT changed by this.
+
+### Sharp videos and the fps counter
+- The turning cars of the car screen, the intro, the menu backgrounds and the map flights are all films of 512 x 224
+  pixels, 60 pictures a second, made for an interlaced television: every other picture holds the lines between those of
+  the one before. Two together are 512 x 448. videos = sharp (default) | original (menu "Videos", launcher).
+- video.c: video_picture keeps the last 16 different pictures as brightness and colour planes (ring_put, the game's
+  thread); video_hires (graphics thread) joins two and enlarges them to 1024 x 896. It shows the picture before the
+  newest (16.7 ms later than the sound), as the partner may be the next one: the neighbour whose lines fit better.
+  Which kind of picture has the upper lines is not in the data: judged by the fit, two votes or more to change.
+  Moved edges are held to the lines around them; 16 x 8 pieces that still look like a comb come from one picture.
+  Some films repeat a picture (10, 24, 25, 30 a second), with other bytes for the same pixels: compare the pixels.
+- gs_gl.c film_tex: the game uploads 448 pieces of 16 x 16 at 32-line steps and draws each over itself 32 high
+  (2688 vertices). That draw takes the sharp picture instead. A picture not found in the ring is drawn as before; the
+  "gs: ... video pictures drawn sharp" line of the log counts both.
+- Checked: OpenGL and Vulkan equal (cars, intro; scales 1, 3, 4); 1.6 ms a picture on this PC; damaged data under
+  address and undefined-behaviour checks. NOT better: films that were blurred when made (the menu backgrounds).
+- show_fps = 1 (menu "FPS counter", launcher): new pictures a second, measured every half second, top left of the window.
+- GS_SHOT_FULL=1 with GS_SHOT: every sample of the 3D resolution, not one a pixel. Works without a window.
+- Hand test at 32:9 and 4x on Vulkan: passed. Not measured: slower PCs; there videos = original takes the work away.

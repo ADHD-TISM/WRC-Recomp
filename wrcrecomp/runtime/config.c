@@ -9,7 +9,7 @@ int g_gs_thread_cfg = 1;   /* gsthread.c: 0 = graphics on the EE thread */
 
 bmx2_cfg g_cfg = {
     .scale = 0, .window_w = 0, .window_h = 0, .fullscreen = 0, .stretch = 0, .filter = FILTER_SMOOTH,
-    .texture_pack = 1, .texture_memory = 1024, .frame_limit = 1, .vsync = 1, .gamepad = 1, .deadzone = -1, .pad2 = 1, .rumble = 1,
+    .videos_sharp = 1, .texture_pack = 1, .texture_memory = 1024, .frame_limit = 1, .vsync = 1, .gamepad = 1, .deadzone = -1, .pad2 = 1, .rumble = 1,
     .keys = {
         [CFG_UP] = { VK_UP }, [CFG_DOWN] = { VK_DOWN }, [CFG_LEFT] = { VK_LEFT }, [CFG_RIGHT] = { VK_RIGHT },
         [CFG_START] = { VK_RETURN }, [CFG_SELECT] = { VK_BACK, VK_RSHIFT },
@@ -142,6 +142,8 @@ static void set(const char *k, char *v, int line) {
     else if (!_stricmp(k, "filter")) g_cfg.filter = !_stricmp(v, "nearest") ? FILTER_NEAREST : !_stricmp(v, "bilinear") ? FILTER_BILINEAR
                                   : !_stricmp(v, "sharp") ? FILTER_SHARP : !_stricmp(v, "fsr") ? FILTER_FSR : !_stricmp(v, "fxaa") ? FILTER_FXAA : FILTER_SMOOTH;
     else if (!_stricmp(k, "layers_2d")) g_cfg.scaled_2d = !_stricmp(v, "scaled");
+    else if (!_stricmp(k, "videos")) g_cfg.videos_sharp = _stricmp(v, "original") != 0;
+    else if (!_stricmp(k, "show_fps")) g_cfg.show_fps = as_bool(v);
     else if (!_stricmp(k, "frame_limit")) g_cfg.frame_limit = as_bool(v);
     else if (!_stricmp(k, "texture_dump")) g_cfg.texture_dump = as_bool(v);
     else if (!_stricmp(k, "texture_pack")) g_cfg.texture_pack = as_bool(v);

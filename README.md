@@ -51,7 +51,8 @@ Checked by hand and with scripted runs (an autopilot drives the stages):
   8x (it starts at 2x; "Match screen" picks what a wide or large screen needs, 7x at most), with menus and HUD at PS2 or 3D resolution; six picture filters (FSR 1
   and FXAA among them), 16:9, 21:9 and 32:9 widescreen (the HUD keeps its shape, with
   the race HUD in the middle or at the screen edges; menus and videos at 4:3), windowed or full screen, V-Sync.
-- An in-game settings menu (Esc, or Select+Start on a pad).
+- Sharper videos: the turning cars, the intro and the map flights at twice the lines ("Videos: Original" turns it off).
+- An in-game settings menu (Esc, or Select+Start on a pad), with an fps counter to switch on.
 - A screenshot key, F9: the picture as the window shows it, saved in the
   `screenshots` folder in the game folder, where `wrc.log` is.
 - RecompLauncher: setup and play from the launcher, its settings page, Close Game,

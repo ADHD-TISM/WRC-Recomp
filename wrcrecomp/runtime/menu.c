@@ -38,10 +38,10 @@ volatile int g_menu_visible;       /* gs_gl.c: draw the overlay */
 static volatile int open_request;
 
 /* ---- items ---------------------------------------------------------------------- */
-enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_2D, IT_HUD, IT_HUDPOS, IT_SKIP,
+enum { IT_RESUME, IT_HDR_DISPLAY, IT_WIDE, IT_ASPECT, IT_FILTER, IT_FULL, IT_VSYNC, IT_SCALE, IT_2D, IT_VIDEO, IT_HUD, IT_HUDPOS, IT_FPS, IT_SKIP,
        IT_HDR_SOUND, IT_VOLUME, IT_HDR_CONTROLS, IT_PAD, IT_RUMBLE, IT_DEADZONE, IT_PAD2, IT_REMAP, IT_LOGS, IT_ABOUT, IT_EXIT, IT_N };
 static const char *const label[IT_N] = {
-    "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Menus and HUD", "HUD shape", "HUD position", "Skip intro movie",
+    "Resume", "Display", "Widescreen", "Picture shape", "Filter", "Fullscreen", "Vsync", "3D resolution", "Menus and HUD", "Videos", "HUD shape", "HUD position", "FPS counter", "Skip intro movie",
     "Sound", "Volume", "Controls", "Gamepad", "Vibration", "Stick dead zone", "Player 2 pad", "Remap controller", "Open log folder", "About", "Exit game",
 };
 
@@ -89,7 +89,7 @@ static void open_log_folder(void) {
 static int is_header(int i) { return i == IT_HDR_DISPLAY || i == IT_HDR_SOUND || i == IT_HDR_CONTROLS; }
 static const char *const ini_key[IT_N] = {
     [IT_WIDE] = "widescreen", [IT_ASPECT] = "aspect", [IT_FILTER] = "filter", [IT_FULL] = "fullscreen",
-    [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_2D] = "layers_2d", [IT_HUD] = "hud_shape", [IT_HUDPOS] = "hud_position", [IT_VOLUME] = "volume", [IT_PAD] = "gamepad",
+    [IT_VSYNC] = "vsync", [IT_SCALE] = "scale", [IT_2D] = "layers_2d", [IT_VIDEO] = "videos", [IT_FPS] = "show_fps", [IT_HUD] = "hud_shape", [IT_HUDPOS] = "hud_position", [IT_VOLUME] = "volume", [IT_PAD] = "gamepad",
     [IT_RUMBLE] = "rumble", [IT_DEADZONE] = "deadzone", [IT_PAD2] = "pad2", [IT_SKIP] = "skip_intro",
 };
 
@@ -111,6 +111,8 @@ static void value_text(int i, char *out, size_t n) {
         else snprintf(out, n, "%dx%s%s", gsgl_scale(), gsgl_scale() == 1 ? " (PS2)" : "", gsgl_scale_pending() ? ", on resume" : "");
         break;
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "At 3D resolution" : "Original"); break;
+    case IT_VIDEO: snprintf(out, n, "%s", g_cfg.videos_sharp ? "Sharp" : "Original"); break;
+    case IT_FPS: snprintf(out, n, "%s", g_cfg.show_fps ? "On" : "Off"); break;
     case IT_HUD: snprintf(out, n, "%s", g_cfg.hud_stretch ? "Stretch" : "Keep shape"); break;
     case IT_HUDPOS: snprintf(out, n, "%s", g_cfg.hud_edges ? "Screen edges" : "Centre"); break;
     case IT_VOLUME: snprintf(out, n, "%d%%", g_spu_volume); break;
@@ -131,6 +133,8 @@ static void ini_value(int i, char *out, size_t n) {
     case IT_FULL: snprintf(out, n, "%d", gsgl_is_fullscreen()); break;
     case IT_SCALE: if (gsgl_scale_match()) snprintf(out, n, "auto"); else snprintf(out, n, "%d", gsgl_scale()); break;
     case IT_2D: snprintf(out, n, "%s", g_cfg.scaled_2d ? "scaled" : "native"); break;
+    case IT_VIDEO: snprintf(out, n, "%s", g_cfg.videos_sharp ? "sharp" : "original"); break;
+    case IT_FPS: snprintf(out, n, "%d", g_cfg.show_fps); break;
     case IT_HUD: snprintf(out, n, "%s", g_cfg.hud_stretch ? "stretch" : "keep"); break;
     case IT_HUDPOS: snprintf(out, n, "%s", g_cfg.hud_edges ? "edges" : "centre"); break;
     case IT_VOLUME: snprintf(out, n, "%d", g_spu_volume); break;
@@ -157,6 +161,8 @@ static void change(int i, int dir) {
         if (s > max + 1) s = 1;
         gsgl_request_scale(s > max ? SCALE_MATCH : s); break; }
     case IT_2D: g_cfg.scaled_2d = !g_cfg.scaled_2d; break;
+    case IT_VIDEO: g_cfg.videos_sharp = !g_cfg.videos_sharp; break;
+    case IT_FPS: g_cfg.show_fps = !g_cfg.show_fps; break;
     case IT_HUD: g_cfg.hud_stretch = !g_cfg.hud_stretch; break;
     case IT_HUDPOS: g_cfg.hud_edges = !g_cfg.hud_edges; break;
     case IT_VOLUME: { int v = g_spu_volume + dir * 10; if (v < 0) v = 0; if (v > 100) v = 100;
@@ -336,6 +342,26 @@ void menu_render(u32 *pix) {
         pix[k] = ((c >> 16) & 0xff) | (c & 0xff00) | ((c & 0xff) << 16) | (232u << 24);
     }
     menu_dump(pix, w, h);
+}
+
+/* the fps counter's text (gs_gl.c, on the presenting thread); 0: no memory for it */
+int fps_render(u32 *pix, int w, int h, int fps) {
+    static HDC dc; static HBITMAP bmp; static u32 *bits; static HFONT font;
+    memset(pix, 0, (size_t)w * h * 4);
+    if (!dc) {
+        BITMAPINFO bi = { .bmiHeader = { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
+        HDC d = CreateCompatibleDC(NULL);
+        bmp = d ? CreateDIBSection(d, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0) : NULL;
+        if (!bmp) { if (d) DeleteDC(d); return 0; }
+        dc = d; font = CreateFontA(-40, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI");
+        SelectObject(dc, bmp); SelectObject(dc, font); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+    }
+    memset(bits, 0, (size_t)w * h * 4);
+    char s[24]; snprintf(s, sizeof s, "%d fps", fps);
+    RECT r = { 0, 0, w, h }; DrawTextA(dc, s, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    GdiFlush();
+    for (int k = 0; k < w * h; k++) pix[k] = (bits[k] & 0xff) * 0x010101u | (150u + (bits[k] & 0xff) * 105 / 255) << 24;
+    return 1;
 }
 
 /* ---- input --------------------------------------------------------------------------- */

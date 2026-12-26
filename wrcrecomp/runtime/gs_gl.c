@@ -1621,6 +1621,34 @@ static void rects_to_pixels(gs_vertex *v, u32 n) {   /* corners to whole GS pixe
         }
     }
 }
+/* Sharp videos (video.c). The game uploads a film picture (512 x 224) as 448 pieces of 16 x 16 pixels, each row of
+ * pieces 32 lines below the one before, then draws every piece over itself at twice its height. That draw takes the
+ * sharp picture in place of the pieces. */
+static struct { u32 bp; int n; } film;   /* pieces of a picture in the buffer at bp; anything else there ends it */
+static u64 n_film, n_film_missed;
+/* the batch is that draw: 16 x 32 pixels each from a piece's 16 x 16 */
+static int film_pieces(const gs_vertex *v, u32 n) {
+    if (n % 6 || !flat_rects(v, n)) return 0;
+    for (u32 i = 0; i < n; i++) {   /* both corners of a piece: at its own place, lines doubled from its first */
+        const gs_vertex *q = v + i - i % 6;
+        float top = q->t; for (int k = 1; k < 6; k++) if (q[k].t < top) top = q[k].t;
+        int row = (int)top;
+        if (row & 31 || (float)row != top || v[i].x != v[i].s || v[i].y != top + 2 * (v[i].t - top) || (v[i].t != top && v[i].t != top + 16)) return 0;
+    }
+    return 1;
+}
+static dtex film_tex(void) {
+    static dtex tex;
+    static u32 line8[14][512];
+    for (u32 r = 0; r < 14; r++) gs_read_row(PSMCT32, film.bp, 8, 0, r * 32 + 8, 512, line8[r]);
+    int fresh; const u32 *pic = video_hires(line8, &fresh);
+    if (pic && !tex) { tex = dev_tex_new(VIDEO_W, VIDEO_H, DF_RGBA8); fresh = 1; }
+    if (!pic || !tex) { n_film_missed++; return 0; }
+    if (fresh) dev_tex_upload(tex, 0, 0, VIDEO_W, VIDEO_H, pic);
+    n_film++;
+    return tex;
+}
+
 static void gsgl_flush_(void) {
     if (!have) return;
     have = 0;
@@ -1710,7 +1738,7 @@ static void gsgl_flush_(void) {
 
     u64 tc0 = __rdtsc();
     /* texture */
-    dtex tex = 0; float tmx = 1, tmy = 1, tox = 0, toy = 0; int rt24 = 0;
+    dtex tex = 0; float tmx = 1, tmy = 1, tox = 0, toy = 0; int rt24 = 0, film_draw = 0;
     const texrep *rep = 0;
     /* Mipmapping (TEX1 MXL > 0, MMIN 2..5). The game uploads only the levels
      * from the needed level of detail down (vif1_intc_handler 0x107668), so a
@@ -1739,7 +1767,15 @@ static void gsgl_flush_(void) {
         if (src) {
             tex = src->tex; tmx = tmy = (float)S; toy = (float)(tyoff * S);
             rt24 = st.tpsm == PSMCT24;
-            if (src == t) {   /* sampling the target being drawn: work from a copy */
+            dtex sharp = g_cfg.videos_sharp && film.n == 448 && st.tbp == film.bp && !tyoff && st.fst && st.tbw == 8 && st.tpsm == PSMCT32 && st.tw == 9
+                         && film_pieces(vb, n) ? film_tex() : 0;
+            if (sharp) {   /* read with the linear filter (samplep), at the middle of each screen sample; the rows of pieces close up */
+                tex = sharp; tmx = VIDEO_W / 512; tmy = VIDEO_H / 224; film_draw = 1;
+                for (u32 i = 0; i < n; i += 6) {
+                    float top = vb[i].t; for (u32 k = i + 1; k < i + 6; k++) if (vb[k].t < top) top = vb[k].t;
+                    for (u32 k = i; k < i + 6; k++) { vb[k].s += 0.5f - 0.5f / tmx + 0.5f / S; vb[k].t += 0.5f - 0.5f / tmy + 0.25f / S - top / 2; }
+                }
+            } else if (src == t) {   /* sampling the target being drawn: work from a copy */
                 int w = t->w * S, h = TH * S;
                 if (!fb_tex || fb_w != w || fb_h != h) {
                     if (fb_tex) dev_tex_free(fb_tex);
@@ -1817,6 +1853,7 @@ static void gsgl_flush_(void) {
         u->tmap[0] = tmx; u->tmap[1] = tmy; u->tmap[2] = tox; u->tmap[3] = toy;
         u->wrap[0] = st.wms; u->wrap[1] = st.wmt;
         u->region[0] = st.minu; u->region[1] = st.maxu; u->region[2] = st.minv; u->region[3] = st.maxv;
+        if (film_draw) { u->linear = 1; u->wrap[0] = u->wrap[1] = 1; }   /* clamped: the edges do not take the other side's */
     }
     u->atst = st.atst; u->aref = st.aref;
     u->fge = st.fge;
@@ -1874,6 +1911,7 @@ static void gsgl_flush_(void) {
     dev_draw_batch(&B, vb, n);
     if (merge) wrap_end(t, cm, wrap, bitmask, bitmask != 0);
     t->dirty = 1; t->clean = 0;
+    if (t->fbp == film.bp && !film_draw) film.n = 0;   /* the film's own draw may come in two batches (gsthread.c ring_next) */
     ft_draw += __rdtsc() - tc0;
     n_batches++; n_draw_verts += n;
 }
@@ -2093,6 +2131,10 @@ static void gsgl_sync_z_(u32 zbp, u32 zbw, u32 zpsm, u32 x, u32 y, u32 w, u32 h)
 void gsgl_vram_written(u32 psm, u32 bp, u32 bw, u32 x, u32 y, u32 w, u32 h) {
     if (w == 16 && h == 16) video_blocks++;
     gsgl_flush();
+    if (w == 16 && h == 16 && psm == PSMCT32 && bw == 8 && x + w <= 512 && y + h <= 448) {
+        if (!x && !y) { film.bp = bp; film.n = 0; }
+        if (bp == film.bp && !(y & 31)) film.n++;
+    } else if (bp == film.bp) film.n = 0;
     if (is_z_psm(psm))
         for (int i = 0; i < 16; i++) if (zt[i].used && zt[i].zbp == bp && zt[i].w == bw * 64 && x < 2048)
             memset(zt[i].local + x, 1, x + w > 2048 ? 2048 - x : w);
@@ -2227,6 +2269,54 @@ static int match_scale(int cw, int ch) {
     return s < 1 ? 1 : s > MATCH_MAX ? MATCH_MAX : s;
 }
 
+/* The fps counter (show_fps). New pictures a second: one shown again, as nothing was drawn for it, does not count.
+ * Its text as a texture of FPS_W x FPS_H and where it stands in the window (x0, y0, x1, y1 of 0..1 from the top left);
+ * 0: nothing to show. */
+#define FPS_W 176
+#define FPS_H 56
+int fps_render(u32 *pix, int w, int h, int fps);   /* menu.c */
+static dtex fps_overlay(int cw, int ch, float *r) {
+    extern volatile int g_menu_open;
+    static dtex tex; static LARGE_INTEGER from; static int pics, shown_fps = -1, have_text; static u64 drawn;
+    if (!g_cfg.show_fps || cw <= 0 || ch <= 0) { from.QuadPart = 0; have_text = 0; return 0; }
+    LARGE_INTEGER now, fq; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&fq);
+    if (n_batches != drawn) { drawn = n_batches; pics++; }
+    if (g_menu_open || !from.QuadPart) { from = now; pics = 0; }   /* the pause is not a slow picture */
+    double s = (double)(now.QuadPart - from.QuadPart) / fq.QuadPart;
+    if (s >= 0.5) {
+        int fps = (int)(pics / s + 0.5); from = now; pics = 0;
+        if (!tex) tex = dev_tex_new(FPS_W, FPS_H, DF_RGBA8);
+        if (tex && (fps != shown_fps || !have_text)) {
+            static u32 pix[FPS_W * FPS_H];
+            have_text = fps_render(pix, FPS_W, FPS_H, fps);
+            if (have_text) { dev_tex_upload(tex, 0, 0, FPS_W, FPS_H, pix); shown_fps = fps; }
+        }
+    }
+    if (!have_text) return 0;
+    float h = ch * 0.035f; if (h < 20) h = 20;
+    float w = h * FPS_W / FPS_H, m = h * 0.4f;
+    r[0] = m / cw; r[1] = m / ch; r[2] = (m + w) / cw; r[3] = (m + h) / ch;
+    return tex;
+}
+
+/* a bitmap over the window: x0, y0 (top), x1, y1 in -1..1, y up */
+static void overlay_quad(GLuint tex, int cw, int ch, float x0, float y0, float x1, float y1) {
+    glViewport(0, 0, cw, ch);
+    cglEnable(GL_BLEND);   /* batches leave their own equation (subtract, dual-source): set all of it */
+    cglBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    cglBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);   /* window alpha stays opaque */
+    cglUseProgram(cprog);
+    cglActiveTexture(GL_TEXTURE0); cglBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glUniform4f(cu_dst, x0, y0, x1, y1);
+    glUniform4f(cu_src, 0, 0, 1, 1);
+    glUniform1i(cu_alpha1, 0);
+    cglBindVertexArray(vao);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    cglDisable(GL_BLEND);
+}
+
 /* the in-game menu over the picture (menu.c draws the bitmap) */
 void menu_size(int *w, int *h); void menu_render(u32 *pix); int menu_version(void);
 static void menu_overlay(int cw, int ch) {
@@ -2247,21 +2337,7 @@ static void menu_overlay(int cw, int ch) {
     float hh = ch * 0.9f, ww = hh * mw / mh;
     if (ww > cw * 0.9f) { ww = cw * 0.9f; hh = ww * mh / mw; }
     if (hh > mh * 1.5f) { hh = mh * 1.5f; ww = hh * mw / mh; }
-    float x0 = -ww / cw, x1 = ww / cw, y0 = hh / ch, y1 = -hh / ch;
-    glViewport(0, 0, cw, ch);
-    cglEnable(GL_BLEND);   /* batches leave their own equation (subtract, dual-source): set all of it */
-    cglBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-    cglBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);   /* window alpha stays opaque */
-    cglUseProgram(cprog);
-    cglActiveTexture(GL_TEXTURE0); cglBindTexture(GL_TEXTURE_2D, mt);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glUniform4f(cu_dst, x0, y0, x1, y1);
-    glUniform4f(cu_src, 0, 0, 1, 1);
-    glUniform1i(cu_alpha1, 0);
-    cglBindVertexArray(vao);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    cglDisable(GL_BLEND);
+    overlay_quad(mt, cw, ch, -ww / cw, hh / ch, ww / cw, -hh / ch);
 }
 
 static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u32 h) {
@@ -2303,9 +2379,11 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
             u0 = (float)dbx / t->w; u1 = (float)(dbx + w) / t->w;
             v0 = (float)(dby + yoff) / TH; v1 = (float)(dby + yoff + h) / TH;
             if (shot) {
-                u32 *pix = malloc((size_t)w * h * 4);
-                target_read(t, dbx, dby + yoff, w, h, pix);
-                write_shot(pix, w, h); free(pix);
+                static int full = -1; if (full < 0) full = getenv("GS_SHOT_FULL") != 0;   /* GS_SHOT_FULL=1: every sample, not one a pixel */
+                u32 k = full ? (u32)S : 1, *pix = malloc((size_t)w * h * k * k * 4);
+                if (full) dev_read_down(t->tex, 1, (int)(dbx * k), (int)((dby + yoff) * k), (int)(w * k), (int)(h * k), 1, pix);
+                else target_read(t, dbx, dby + yoff, w, h, pix);
+                write_shot(pix, w * k, h * k); free(pix);
                 /* GS_SHOT_TARGET=<fbp hex>: also shoot that target, taken as a 512x224 PSMCT16S buffer of FBW 8 (the shadow mask) */
                 const char *e = getenv("GS_SHOT_TARGET");
                 u32 oy = 0; target *o = e ? find_target((u32)strtoul(e, 0, 16), 8, PSMCT16S, &oy) : 0;
@@ -2359,7 +2437,10 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
               if (hh > mh * 1.5f) { hh = mh * 1.5f; ww = hh * mw / mh; }
               mrect[0] = -ww / cw; mrect[1] = -hh / ch; mrect[2] = ww / cw; mrect[3] = hh / ch;   /* Vulkan NDC: y down */
               if (mver >= 0) menu_tex = mt;   /* not before its first upload */
-          } }
+          }
+          float fr[4]; dtex ft = fps_overlay(cw, ch, fr);   /* called each time: it counts */
+          if (ft && !menu_tex) { menu_tex = ft; for (int k = 0; k < 4; k++) mrect[k] = 2 * fr[k] - 1; }
+        }
         if (frames_since_check++ % 120 == 0 || vsync_recheck) { vsync_recheck = 0; choose_vsync(); }
         {   /* GS_SHOT_WINDOW=1 with GS_SHOT: the presented window too, through the screenshot key's path (screenshots\*.png) */
             static int ww = -1; if (ww < 0) ww = getenv("GS_SHOT_WINDOW") != 0;
@@ -2464,7 +2545,11 @@ static void present_rect_(u32 fbp, u32 fbw, u32 psm, u32 dbx, u32 dby, u32 w, u3
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
-    { extern volatile int g_menu_visible; if (g_menu_visible) menu_overlay(cw, ch); }   /* in-game menu (menu.c) */
+    { extern volatile int g_menu_visible;
+      float fr[4]; dtex ft = fps_overlay(cw, ch, fr);
+      if (g_menu_visible) menu_overlay(cw, ch);   /* in-game menu (menu.c) */
+      else if (ft) overlay_quad(ft, cw, ch, 2 * fr[0] - 1, 1 - 2 * fr[1], 2 * fr[2] - 1, 1 - 2 * fr[3]);
+    }
     if (cw > 0 && ch > 0 && InterlockedExchange(&g_shot_request, 0)) {   /* the screenshot key (screenshot.c), OpenGL drawing */
         u32 *pix = malloc((size_t)cw * ch * 4);
         if (pix) { glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, pix); screenshot_save(pix, cw, ch, 0, 1); }
@@ -2557,6 +2642,7 @@ void gsgl_stats(void) {
         (unsigned long long)n_batches, (unsigned long long)n_draw_verts, (unsigned long long)n_targets_made,
         (unsigned long long)n_downloads, (unsigned long long)n_dl_rows, (unsigned long long)n_decodes,
         (unsigned long long)n_same_content, (unsigned long long)n_culled);
+    if (n_film | n_film_missed) LOG("gs: %llu video pictures drawn sharp, %llu as they were\n", (unsigned long long)n_film, (unsigned long long)n_film_missed);
     LOG("gs: %llu pages handed over on the GPU between targets, %llu page rows read back for it%s\n",
         (unsigned long long)n_handoff_pages, (unsigned long long)n_handoff_rows_dl, handoff_on() ? "" : " (GS_HANDOFF=0)");
     LOG("gs: %llu texture reads used an earlier write-back, %llu async read-backs\n", (unsigned long long)n_sync_skipped, (unsigned long long)n_async_reads);

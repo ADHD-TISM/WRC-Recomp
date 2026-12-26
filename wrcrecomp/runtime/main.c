@@ -299,6 +299,7 @@ void ee_bb(u32 a) {
 int gs_rowcache_get(u32 bitblt, u32 x0, u32 y, u32 out[32]);
 int ee_hook(u32 a) {
     if (a == 0x001609b0u || a == 0x001608a0u) { ws_camera(); return 0; }
+    if (a == 0x00184180u) { video_picture(GW(4), GW(5), (s32)GW(6), GW(7)); return 1; }
     if (a == 0x001618e0u) g_flare_frame = g_frame;   /* gs_gl.c squeeze_hud: a sun flare is being drawn */
     if (a == 0x0015abf0u) {   /* the game's fatal error: printf-style message, then an endless error screen */
         char msg[160]; u32 p = GW(4); int k = 0;
@@ -373,7 +374,7 @@ void check_frame_limit(void) {
     }
     if (max_frames && g_frame >= max_frames) {
         extern void kernel_dump(void);
-        LOG("frame limit reached\n"); kernel_dump(); ipu_stats();
+        LOG("frame limit reached\n"); kernel_dump(); video_stats();
         if (getenv("EE_DUMP")) { FILE *f = fopen(getenv("EE_DUMP"), "wb"); if (f) { fwrite(ee_ram, 1, 32 << 20, f); fclose(f); } }
         gst_sync(); gst_stats();
         { void gsgl_stats(void), vif_stats(void), vu_stats(void), gs_clut_stats(void); gsgl_stats(); gs_clut_stats(); vif_stats(); vu_stats(); spu2_stats(); }
@@ -442,7 +443,6 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--log-sys") && i + 1 < argc) g_log_sys = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--log-io")) g_log_io = 1;
-        else if (!strcmp(argv[i], "--log-ipu")) { extern int g_log_ipu; g_log_ipu = 1; }
         else if (!strcmp(argv[i], "--no-movies")) { extern int g_no_movies; g_no_movies = 1; }
         else if (!strcmp(argv[i], "--log-iop")) { extern int g_log_iop; g_log_iop = 1; }
         else if (!strcmp(argv[i], "--turbo")) { g_turbo = 1; extern int g_turbo_cli; g_turbo_cli = 1; }
@@ -504,7 +504,7 @@ int main(int argc, char **argv) {
     if (g_cfg.scale && !scale_given) gs_scale = g_cfg.scale;
     if (!g_cfg.frame_limit) g_turbo = 1;
     hw_init();
-    { void ipu_init(void); ipu_init(); }
+    video_init();
     { void gs_init(int, int); gs_init(show_window, gs_scale); }
     gst_init();
     spu2_init();

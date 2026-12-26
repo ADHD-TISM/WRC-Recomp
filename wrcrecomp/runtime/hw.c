@@ -20,8 +20,6 @@ static const u32 dma_base[10] = { 0x8000, 0x9000, 0xa000, 0xb000, 0xb400, 0xc000
 static u32 tim_mode[4], tim_comp[4], tim_hold[4];
 static u64 tim_base[4];
 
-u32 *hw_dma_regs(int ch) { return dma_regs[ch]; }
-
 static void map(u32 va, u8 *host, u32 size) {
     for (u32 o = 0; o < size; o += 0x1000) ee_page[(va + o) >> 12] = host + o;
 }
@@ -239,7 +237,7 @@ static u32 io_read32_raw(u32 a) {
             if (reg == 2) return tim_comp[t];
             return tim_hold[t];
         }
-        if (off >= 0x2000 && off < 0x3000) return ipu_read32(off);
+        if (off >= 0x2000 && off < 0x3000) return 0;   /* the video chip: never busy (video.c decodes the videos) */
         int reg, c = dma_chan(off, &reg);
         if (c >= 0) return dma_regs[c][reg];
         switch (off) {
@@ -352,13 +350,13 @@ void io_write32(u32 a, u32 v) {
             return;
         }
         if (off >= 0x3800 && off < 0x4000) { void vif_reg_write(int, u32, u32); vif_reg_write(off >= 0x3c00, off & 0x3ff, v); return; }
-        if (off == 0x2000) { ipu_write_cmd(v); return; }
-        if (off == 0x2010) { ipu_write_ctrl(v); return; }
+        if (off >= 0x2000 && off < 0x3000) return;     /* the video chip: the game sets it up at the start, nothing uses it */
         int reg, c = dma_chan(off, &reg);
         if (c >= 0) {
             dma_regs[c][reg] = v;
             if (reg == 0 && (v & 0x100) && (dmac_ctrl & 1)) {
-                if (c == 3 || c == 4) ipu_dma_start(c); else dma_run(c);
+                if (c == 3 || c == 4) { static int once; if (!once++) LOG("hw: a transfer to the video chip (channel %d) was dropped\n", c); dma_regs[c][0] &= ~0x100u; }
+                else dma_run(c);
             }
             return;
         }
@@ -420,7 +418,6 @@ void io_write64(u32 a, u64 v) {
 void io_read128(u32 a, r128 *v) {
     u32 pa = a & 0x1fffffff;
     memset(v, 0, 16);
-    if (pa == 0x10007000) { ipu_fifo_read(v->b); return; }
     if (pa >= 0x10004000 && pa < 0x10008000) return;   /* FIFO reads */
     v->d[0] = io_read64(a);
 }
@@ -429,7 +426,7 @@ void io_write128(u32 a, const r128 *v) {
     if (pa == 0x10004000) { vif0_transfer(v->b, 1); return; }
     if (pa == 0x10005000) { vif1_transfer(v->b, 1); return; }
     if (pa == 0x10006000) { gif_dma(v->b, 1, 3); return; }
-    if (pa == 0x10007010) { ipu_fifo_write(v->b); return; }
+    if (pa == 0x10007010) return;                      /* the video chip */
     io_write64(a, v->d[0]);
 }
 u16 io_read16(u32 a) { return (u16)(io_read32(a & ~3u) >> ((a & 2) * 8)); }
